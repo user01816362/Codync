@@ -358,11 +358,14 @@ struct Composer: View {
 
     /// The quoted message, one line, with a way to drop the reply.
     private func quoteBar(_ target: ReplyQuote) -> some View {
-        HStack(spacing: 4) {
+        let action: String = L10n.tr(target.selected == true ? "Quoted from" : "Replying to")
+        let author: String = model.authorName(target.author)
+        let source: String? = target.fileName ?? target.artifactTitle
+        let suffix: String = source.map { " · \($0)" } ?? ""
+        let title: String = "\(action) \(author)\(suffix)"
+        return HStack(spacing: 4) {
             VStack(alignment: .leading, spacing: 2) {
-                Text(L10n.tr(target.selected == true ? "Quoted from" : "Replying to")
-                     + " " + model.authorName(target.author)
-                     + (target.fileName.map { " · " + $0 } ?? target.artifactTitle.map { " · " + $0 } ?? ""))
+                Text(title)
                     .font(.caption).foregroundStyle(Palette.secondary)
                 QuoteLine(text: target.text)
             }
