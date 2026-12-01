@@ -28,6 +28,9 @@ jobs:
         with:
           ref: ${{ github.event.workflow_run.head_sha || github.sha }}
 
+      - name: Install the Metal compiler
+        run: xcodebuild -downloadComponent MetalToolchain
+
       - name: Generate the Xcode project
         run: |
           command -v xcodegen >/dev/null || brew install xcodegen
