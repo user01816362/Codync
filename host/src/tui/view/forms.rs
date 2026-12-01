@@ -390,7 +390,7 @@ pub(super) fn form_view(buf: &mut Buffer, area: Rect, app: &App, f: &Form) {
                 }
                 // The picked one's full path, on the line under the field.
                 if let Some(path) = list.get(f.sub).filter(|_| active)
-                    && y + 1 < inner.bottom().saturating_sub(FOOTER)
+                    && y + 1 < inner.bottom().saturating_sub(footer)
                 {
                     put(buf, vx, y + 1, vw, &tilde(path, &app.home), t.dim.patch(t.panel));
                 }
