@@ -17,6 +17,8 @@ pub(super) fn tool() -> Value {
 }
 
 pub(super) fn call(hub: &Hub, caller: &str, args: &Value) -> Result<Value> {
+    let source = super::group_delivery::agent(hub, caller)?;
+    let caller = source.id.as_str();
     let chat = args["chatId"].as_str().unwrap_or(caller);
     let row = hub.store.bot(chat)?.filter(|row| !row.deleted).ok_or_else(|| anyhow!("unknown chat"))?;
     ensure!(

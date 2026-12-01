@@ -160,7 +160,9 @@ pub(super) fn overlay(buf: &mut Buffer, area: Rect, app: &mut App, top: &Overlay
         Overlay::FilePreview(s) => super::file_preview::file_preview(buf, area, s),
         Overlay::Analytics(s) => super::analytics::analytics(buf, area, s),
         Overlay::Network(n) => super::network::network(buf, area, n),
+        Overlay::Mcp(s) => super::mcp_access::mcp_access(buf, area, s),
         Overlay::WhatsNew(s) => super::whats_new::whats_new(buf, area, s),
+        Overlay::Workflows(sheet) => super::workflows::workflows(buf, area, app, sheet),
     }
 }
 

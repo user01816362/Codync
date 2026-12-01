@@ -10,11 +10,13 @@ mod folders;
 mod host;
 mod http;
 mod marketplace;
+mod mcp;
 mod network;
 mod queue_controls;
 mod reach;
 mod remote;
 mod storage_usage;
+mod workflows;
 mod workspace_browser;
 mod workspace_preview;
 
@@ -190,7 +192,15 @@ async fn route(hub: &Arc<Hub>, caller: &Caller, method: &str, b: Value) -> Resul
         ControlFlow::Break(v) => return Ok(v),
         ControlFlow::Continue(b) => b,
     };
+    let b = match mcp::call(hub, method, b)? {
+        ControlFlow::Break(v) => return Ok(v),
+        ControlFlow::Continue(b) => b,
+    };
     let b = match network::call(hub, method, b).await? {
+        ControlFlow::Break(v) => return Ok(v),
+        ControlFlow::Continue(b) => b,
+    };
+    let b = match workflows::call(hub, method, b).await? {
         ControlFlow::Break(v) => return Ok(v),
         ControlFlow::Continue(b) => b,
     };

@@ -92,6 +92,12 @@ Merge upstream `main` into this repository; do not use GitHub's **Discard commit
 Keep our commits and resolve overlapping changes explicitly. New upstream versions
 are adopted during that merge. CI remains Apple-only, and iPhone analytics stay removed.
 
+The 2.55.0 sync adds workflow automation, independent group reply threads, per-thread
+model and folder choices, and access rules for connected apps and assistants. Local pairing
+and private remote routes still work without signing in. Schema 15 reconciles the earlier
+cleared-chat migrations with upstream workflow tables by checking their actual layout,
+so an existing schema-10 installation receives the new tables without dropping chat data.
+
 Version 2.41.1 reconciles two independent schema-8 migrations: upstream's signed-out-device
 field and our cleared-chat tracking. Schema 9 checks for both additions, preserves
 existing paired devices and chat clear marks, and handles databases from either repository.

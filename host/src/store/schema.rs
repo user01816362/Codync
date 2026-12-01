@@ -8,7 +8,7 @@ use std::sync::Mutex;
 
 /// Current schema version (kv `schema`). `hello` carries it: a migration may rewrite or delete rows in place, so
 /// a client whose copy was synced under another schema fetches the conversation again.
-pub const SCHEMA: i64 = 10;
+pub const SCHEMA: i64 = 15;
 
 /// 3: authorized devices (keys, not push tickets) with their push and Live Activity
 /// tickets. The old ticket-only `devices` table is dropped; phones re-register on connect.
@@ -21,7 +21,13 @@ pub const SCHEMA: i64 = 10;
 /// 8: upstream signed-out device tracking or fork cleared-chat tracking.
 /// 9: reconcile both version-8 layouts without losing existing devices or chat clear marks.
 /// 8: a phone that paired with no account is told apart from a device paired before 2.36.0 (`devices.no_account`).
-/// 10: what a thread put in its bot's chat names its thread and its task by their new names (see [`migrate_10`]).
+/// 9: what a thread put in its bot's chat names its thread and its task by their new names (see [`rename_threads`]).
+/// 10: workflows (a graph, its runs and its webhook secrets) live in their own tables.
+/// 11: a workflow is also a script. Runs remember which executor started them.
+/// 12: a workflow a bot creates records that bot. User-created workflows have no owner.
+/// 13: a saved version records whether it was a graph or a script.
+/// 15: reconcile fork and upstream layouts by their actual tables and columns.
+/// 14: a bot's `threadWorktrees` (a bool) becomes `worktreeMode` (see [`worktree_modes`]).
 fn migrate(c: &Connection) -> Result<()> {
     let version: i64 =
         c.query_row("SELECT CAST(v AS INTEGER) FROM kv WHERE k = 'schema'", [], |r| r.get(0)).optional()?.unwrap_or(0);
@@ -43,10 +49,19 @@ fn migrate(c: &Connection) -> Result<()> {
     if version < 7 {
         migrate_7(c)?;
     }
-    if version < 8 {
-        migrate_8(c)?;
-    }
-    migrate_10(c)
+    // A database built on the workflow branch used 8–12 for workflow tables, never added `no_account` and never
+    // renamed tasks to threads. Each step below checks for itself, so repeating one is cheap and safe.
+    ensure_no_account(c)?;
+    rename_threads(c)?;
+    // Fork versions 8–10 used these numbers for cleared chats and thread renames.
+    // Reconcile the workflow layout by its actual tables and columns, not those version numbers.
+    migrate_10(c)?;
+    migrate_11(c)?;
+    migrate_12(c)?;
+    migrate_13(c)?;
+    worktree_modes(c)?;
+    c.execute("INSERT INTO kv(k, v) VALUES('schema', ?1) ON CONFLICT(k) DO UPDATE SET v = ?1", [SCHEMA.to_string()])?;
+    Ok(())
 }
 
 fn migrate_3(c: &Connection) -> Result<()> {
@@ -157,7 +172,7 @@ fn migrate_7(c: &Connection) -> Result<()> {
     Ok(())
 }
 
-fn migrate_8(c: &Connection) -> Result<()> {
+fn ensure_no_account(c: &Connection) -> Result<()> {
     let has: bool =
         c.query_row("SELECT count(*) > 0 FROM pragma_table_info('devices') WHERE name = 'no_account'", [], |r| {
             r.get(0)
@@ -165,7 +180,6 @@ fn migrate_8(c: &Connection) -> Result<()> {
     if !has {
         c.execute_batch("ALTER TABLE devices ADD COLUMN no_account INTEGER NOT NULL DEFAULT 0;")?;
     }
-    c.execute_batch("INSERT INTO kv(k, v) VALUES('schema', '8') ON CONFLICT(k) DO UPDATE SET v = '8';")?;
     Ok(())
 }
 
@@ -174,8 +188,7 @@ fn migrate_8(c: &Connection) -> Result<()> {
 /// so the host and every client read one shape. Revs stay: the schema number in `hello` makes a client fetch again.
 /// A bot's stored config is renamed the same way (`taskOf`, `maxAgents`, `taskWorktrees` become `threadOf`,
 /// `maxThreads`, `threadWorktrees`), so nothing reads the old names afterwards, `updateBot` included.
-fn migrate_10(c: &Connection) -> Result<()> {
-    migrate_8(c)?;
+fn rename_threads(c: &Connection) -> Result<()> {
     c.execute_batch(
         "BEGIN;
          CREATE TABLE IF NOT EXISTS chat_clears(bot_id TEXT PRIMARY KEY, rev INTEGER NOT NULL);
@@ -189,10 +202,82 @@ fn migrate_10(c: &Connection) -> Result<()> {
          UPDATE bots SET config = json_remove(json_set(config, '$.threadWorktrees',
              json(CASE json_type(config, '$.taskWorktrees') WHEN 'false' THEN 'false' ELSE 'true' END)), '$.taskWorktrees')
            WHERE json_valid(config) AND json_type(config, '$.taskWorktrees') IN ('true', 'false');
-         INSERT INTO kv(k, v) VALUES('schema', '10') ON CONFLICT(k) DO UPDATE SET v = '10';
          COMMIT;",
     )?;
     Ok(())
+}
+
+/// A stored bot's `threadWorktrees` becomes `worktreeMode`: off stays off, on is side by side. Older apps still send
+/// and read the bool (`hub::patch`, `hub::sync`), never the store.
+fn worktree_modes(c: &Connection) -> Result<()> {
+    c.execute_batch(
+        "UPDATE bots SET config = json_remove(json_set(config, '$.worktreeMode',
+             CASE json_type(config, '$.threadWorktrees') WHEN 'false' THEN 'off' ELSE 'sideBySide' END), '$.threadWorktrees')
+           WHERE json_valid(config) AND json_type(config, '$.threadWorktrees') IN ('true', 'false');",
+    )?;
+    Ok(())
+}
+
+fn migrate_10(c: &Connection) -> Result<()> {
+    if table_exists(c, "workflows")? {
+        return Ok(());
+    }
+    c.execute_batch(include_str!("schema_7.sql"))?;
+    Ok(())
+}
+
+fn migrate_11(c: &Connection) -> Result<()> {
+    if column_exists(c, "source")? {
+        return Ok(());
+    }
+    c.execute_batch(include_str!("schema_8.sql"))?;
+    Ok(())
+}
+
+fn migrate_12(c: &Connection) -> Result<()> {
+    if column_exists(c, "owner_bot_id")? {
+        return Ok(());
+    }
+    c.execute_batch(include_str!("schema_9.sql"))?;
+    Ok(())
+}
+
+fn migrate_13(c: &Connection) -> Result<()> {
+    if version_column(c, "source")? {
+        return Ok(());
+    }
+    c.execute_batch(include_str!("schema_10.sql"))?;
+    Ok(())
+}
+
+fn table_exists(c: &Connection, name: &str) -> Result<bool> {
+    Ok(c.query_row("SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' AND name = ?1", [name], |row| {
+        row.get::<_, i64>(0)
+    })? > 0)
+}
+
+fn column_exists(c: &Connection, column: &str) -> Result<bool> {
+    table_column(c, "workflows", column)
+}
+
+fn version_column(c: &Connection, column: &str) -> Result<bool> {
+    table_column(c, "workflow_versions", column)
+}
+
+fn table_column(c: &Connection, table: &str, column: &str) -> Result<bool> {
+    let sql = if table == "workflows" {
+        "SELECT name FROM pragma_table_info('workflows')"
+    } else {
+        "SELECT name FROM pragma_table_info('workflow_versions')"
+    };
+    let mut statement = c.prepare(sql)?;
+    let names = statement.query_map([], |row| row.get::<_, String>(0))?;
+    for name in names {
+        if name? == column {
+            return Ok(true);
+        }
+    }
+    Ok(false)
 }
 
 impl Store {
@@ -213,6 +298,7 @@ impl Store {
              CREATE INDEX IF NOT EXISTS entries_rev ON entries(rev);
              CREATE INDEX IF NOT EXISTS entries_bot ON entries(bot_id, seq);",
         )?;
+        c.execute_batch(super::archive::TABLES)?;
         migrate(&c)?;
         codync_mem::schema::migrate(&c)?;
         let secret_key = if path == Path::new(":memory:") {
@@ -235,6 +321,7 @@ impl Store {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::store::WorktreeMode;
 
     fn temp_db() -> std::path::PathBuf {
         let dir = std::env::temp_dir().join(format!("codync-test-{}", uuid::Uuid::new_v4()));
@@ -293,7 +380,7 @@ mod tests {
         }
         let s = Store::open(&db).unwrap();
         assert!(s.devices().unwrap().is_empty());
-        assert_eq!(s.kv_get("schema").as_deref(), Some("10"));
+        assert_eq!(s.kv_get("schema").as_deref(), Some("15"));
         drop(s);
         let s = Store::open(&db).unwrap();
         assert!(s.devices().unwrap().is_empty(), "reopening keeps the new table");
@@ -316,7 +403,7 @@ mod tests {
         let s = Store::open(&db).unwrap();
         let chat: Vec<String> = s.history("b", i64::MAX, 10).unwrap().into_iter().map(|e| e.id).collect();
         assert_eq!(chat, ["info"]);
-        assert_eq!(s.kv_get("schema").as_deref(), Some("10"));
+        assert_eq!(s.kv_get("schema").as_deref(), Some("15"));
     }
 
     #[test]
@@ -344,14 +431,20 @@ mod tests {
             s.db.lock().unwrap().query_row("SELECT data FROM entries WHERE id = 'cut'", [], |r| r.get(0)).unwrap();
         assert_eq!(cut, "{\"task\":{\"id\":");
         let thread = s.bot("task-1").unwrap().expect("the thread bot").config;
-        assert_eq!((thread.thread_of.as_deref(), thread.max_threads, thread.thread_worktrees), (Some("b"), 5, false));
+        assert_eq!(
+            (thread.thread_of.as_deref(), thread.max_threads, thread.worktree_mode),
+            (Some("b"), Some(5), WorktreeMode::Off)
+        );
         assert!(s.thread_bots().unwrap().iter().any(|row| row.config.id == "task-1"), "known by the id it had");
         let own = s.bot("b").unwrap().expect("the bot").config;
-        assert_eq!((own.thread_of, own.max_threads, own.thread_worktrees), (None, 2, true));
+        assert_eq!((own.thread_of, own.max_threads, own.worktree_mode), (None, Some(2), WorktreeMode::SideBySide));
         let stored: String =
             s.db.lock().unwrap().query_row("SELECT config FROM bots WHERE id = 'task-1'", [], |r| r.get(0)).unwrap();
         assert!(
-            !stored.contains("taskOf") && !stored.contains("maxAgents") && !stored.contains("taskWorktrees"),
+            !stored.contains("taskOf")
+                && !stored.contains("maxAgents")
+                && !stored.contains("taskWorktrees")
+                && !stored.contains("threadWorktrees"),
             "{stored}"
         );
         let card = s.entry("card").unwrap();
@@ -361,7 +454,7 @@ mod tests {
         let file = s.entry("file").unwrap().data;
         assert!(file["thread"]["id"] == "task-1" && file["task"].is_null() && file.get("item").is_none(), "{file}");
         assert_eq!(s.entry("own").unwrap().data, serde_json::json!({"text": "hi", "final": true}));
-        assert_eq!(s.kv_get("schema").as_deref(), Some("10"));
+        assert_eq!(s.kv_get("schema").as_deref(), Some("15"));
     }
 
     #[test]

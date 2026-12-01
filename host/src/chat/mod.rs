@@ -31,6 +31,7 @@ mod receipts;
 pub mod replies;
 mod research;
 mod rich_report;
+pub mod side;
 pub mod skills;
 pub mod table_preview;
 pub mod team;

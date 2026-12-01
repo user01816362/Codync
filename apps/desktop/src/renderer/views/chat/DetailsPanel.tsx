@@ -8,139 +8,182 @@ import { GroupInbox } from '../bots/GroupInbox'
 import { WorkspaceBrowser } from '../bots/WorkspaceBrowser'
 import { useFilePreview } from './FilePreview'
 import { hasLibrary } from '@shared/artifacts'
+import { closeView, hasTerminal, isThreadTab, multiView, PANEL_VIEWS, panelLayout, showChooser, showView, threadTab, toggleSplit, type PanelView } from '@shared/panel-layout'
 import { isGroup, isWorking, type Bot } from '@shared/models'
+import type { WorkTask } from '@shared/work'
+import type { ReactNode } from 'react'
 import { AgentIcon } from '../../components/AgentIcon'
 import { BotAvatar, BotOrGroupAvatar } from '../../components/Avatar'
 import { CardSection, IconButton, TabChoice } from '../../components/Controls'
+import { analytics, useScreenViewed } from '../../store/analytics'
 import { LeadAgentBadge } from '../../components/LeadAgentBadge'
 import { Icon } from '../../components/Icon'
 import { VStack } from '../../components/Stack'
 import { Text } from '../../components/Text'
 import { useStore } from '../../store/context'
-import { useScreenViewed } from '../../store/analytics'
 import { BotSettingsPanel } from '../bots/BotEditorView'
 import { MemoryCard } from '../bots/MemoryView'
 import { RoutinesView } from '../routines/RoutinesView'
 import { LibraryView } from '../library/LibraryView'
 import { DevServersSection } from './DevServersSection'
+import { closeTerminal } from './TerminalTab'
 import { ComputerTab } from './ComputerTab'
-import { WorkThread } from './WorkThread'
+import { MultiTab, multiTabViews, PanelPane, type PaneView } from './PanelPane'
+import { ThreadChat } from './ThreadChat'
+import { NO_BAR_SLOTS, WindowBarSlots } from '../WindowBar'
 import { WorkTimeline } from './WorkTimeline'
-import { MacChatButton } from './MacChatButton'
-import { useThreadPage } from './use-thread-page'
 import '../bots/bots.css'
 import './details-panel.css'
+import { prefs, usePref } from '../../lib/prefs'
 import { useTr } from '../../lib/use-language'
 
+export type DetailsTab = PanelView
 
-export type DetailsTab = 'details' | 'computer' | 'library' | 'memory' | 'settings'
+/** The bot's own chat, a view only beside one of its threads. */
+const SIDE_CHAT = { id: 'chat', label: 'Side chat', icon: 'bubble.left.and.bubble.right', key: 'h' }
 
-const TABS: { id: DetailsTab; label: string }[] = [
-  { id: 'details', label: 'Details' },
-  { id: 'computer', label: 'Computer' },
-  { id: 'library', label: 'Library' },
-  { id: 'memory', label: 'Memory' },
-  { id: 'settings', label: 'Settings' },
-]
+/** Every view, and the threads' tabs (the panel itself knows which are this bot's). */
+const anyTab = (tab: string) => isThreadTab(tab) || tab === SIDE_CHAT.id || PANEL_VIEWS.some((v) => v.id === tab)
 
-/** The inspector beside a conversation (Grok Bot's): who the bot is, then what it does (Details), its computer, library,
- * memory and how it is set up (Settings). A row of a task a thread has slides the panel to that task's thread
- * (`thread`); its Back returns to the page as it was left. */
-export function DetailsPanel({ botId, routineId, tab, setTab, thread, openThread, closeThread, editGroup, openArtifact, openCard, showInChat, share, close }: {
+/** Shows `view` of the panel, in the pane that has its tab or as a new tab of the first. */
+export const showPanelView = (view: PanelView | 'chat') => prefs.panelLayout.set(showView(panelLayout(prefs.panelLayout.get(), anyTab), view))
+
+/** Splits the panel into two panes, or joins them. */
+export function splitPanel() {
+  const next = toggleSplit(panelLayout(prefs.panelLayout.get(), anyTab))
+  analytics.track({ event: 'panel_split', on: next.length > 1 })
+  prefs.panelLayout.set(next)
+}
+
+/**
+ * The panel beside a conversation: one pane, or two with the second under the first (Split panel). A pane has the
+ * bot's views as tabs (what it does in Details, its computer, library and memory, how it is set up in Settings, a web
+ * page in Browser), each closing on its own, and `+` for its chooser, which is all a new panel shows. A view has one
+ * tab, so opening it in a pane takes it from the other. The layout is the same for every bot on this device. Docked,
+ * the window's bar holds the panel's buttons; as a sheet (`docked` false) they end its first row. A row of a task a
+ * thread has opens that thread as a tab of its pane, named by the task, beside the views; it closes like them and goes
+ * when its task leaves the box. A group has no panes: its avatar, then its bots. Beside one of the bot's threads
+ * (`thread`) the panel leaves that thread's own tab out, its Terminal opens in the thread's folder, and `sideChat`
+ * (the bot's chat) is one more view.
+ */
+export function DetailsPanel({ botId, routineId, editGroup, openArtifact, openCard, share, close, docked, thread, sideChat }: {
   botId: string
   routineId: string | null
-  tab: DetailsTab
-  setTab: (tab: DetailsTab) => void
-  /** The task whose thread shows in place of the pages; null for the pages. */
-  thread: string | null
-  openThread: (taskId: string) => void
-  closeThread: () => void
   editGroup: () => void
   openArtifact: (artifactId: string) => void
   /** Shows the chat at the approval card of a task that needs the user. */
   openCard: (taskId: string) => void
-  /** Shows the chat at one of its entries: what a thread put there. */
-  showInChat: (entryId: string) => void
   share: () => void
   close: () => void
+  /** Beside the conversation, under the window's bar; false for the sheet of a narrow window. */
+  docked: boolean
+  /** The thread the panel is beside, when it is beside one. */
+  thread?: WorkTask
+  /** The bot's chat, as a view beside `thread`. */
+  sideChat?: ReactNode
 }) {
   const tr = useTr()
+  const store = useStore()
+  const bot = store.bots.get(botId) ?? null
+  const group = !!bot && isGroup(bot)
+  useScreenViewed('bot_details')
   const [storage, setStorage] = useState(false)
   const [meeting, setMeeting] = useState(false)
   const [tasks, setTasks] = useState(false)
   const [inbox, setInbox] = useState(false)
   const [browsingWorkspace, setBrowsingWorkspace] = useState(false)
+  const [groupTab, setGroupTab] = useState('members')
   const preview = useFilePreview()
-  const store = useStore()
-  const bot = store.bots.get(botId) ?? null
-  const group = !!bot && isGroup(bot)
-  useScreenViewed('bot_details')
-  const { reading, page, shown, opening } = useThreadPage(thread, bot, closeThread)
+  // A view this computer's Codync has no page for (the Library or the Terminal, on an older host) is not offered.
+  const host = store.hostVersion?.version
+  const own = PANEL_VIEWS.filter((v) => (v.id !== 'library' || hasLibrary(host)) && (v.id !== 'terminal' || hasTerminal(host)))
+  // The bot's threads open as tabs too, named by their task; a thread's tab goes with its task.
+  const threads = (bot?.work ?? []).filter((t) => t.thread && t.id !== thread?.id)
+  const fixed: PaneView[] = [...own, ...(sideChat ? [SIDE_CHAT] : []), ...threads.map((t) => ({ id: threadTab(t.id), label: t.title, icon: 'arrow.triangle.branch', verbatim: true }))]
+  const [stored, setStored] = usePref(prefs.panelLayout)
+  const layout = panelLayout(stored, (tab) => fixed.some((v) => v.id === tab))
+  // Browsers and terminals open as many tabs as are picked.
+  const views = [...fixed, ...multiTabViews(layout.flatMap((p) => p.tabs), own, tr)]
+  const view = (id: string, at: number) =>
+    !bot ? null : id === 'details' ? (
+      <>
+      <CardSection><GroupActionRow title="Host storage" icon="internaldrive" onClick={() => setStorage(true)} /></CardSection>
+      <section className="details-section"><Text className="details-section-title">{tr('Reported context')}</Text>
+        <Text as="div" size="callout" tone="secondary">{bot.contextUsage ? `${bot.contextUsage.used.toLocaleString()} / ${bot.contextUsage.size.toLocaleString()} · ${new Date(bot.contextUsage.reportedAt).toLocaleTimeString()}` : tr('Not reported by this agent')}</Text>
+      </section>
+      {bot.cwd ? <GroupActionRow title="Browse workspace" icon="folder" onClick={() => setBrowsingWorkspace(true)} /> : null}
+      <WorkTimeline bot={bot} openCard={openCard} openThread={(taskId) => setStored(showView(layout, threadTab(taskId), at))}>
+        <RoutinesView botId={botId} initialId={routineId} />
+        <DevServersSection bot={bot} />
+      </WorkTimeline>
+      </>
+    ) : id === 'computer' ? (
+      <ComputerTab bot={bot} />
+    ) : id === 'library' ? (
+      <LibraryView botId={botId} openArtifact={openArtifact} />
+    ) : id === 'memory' ? (
+      <MemoryCard botId={botId} />
+    ) : (
+      <BotSettingsPanel botId={botId} part="all" />
+    )
+  const tabTask = (tab: string | null) => (tab && isThreadTab(tab) ? threads.find((t) => threadTab(t.id) === tab) : undefined)
   return (
     <div className="details-panel">
-      <div className={reading ? 'details-page away' : 'details-page'} inert={reading}>
-        <div className="details-drag" />
-        <div className="details-actions">
-          {group ? <MacChatButton className="ringed" title="Edit group" icon="person.2" onClick={editGroup} /> : null}
-          {bot && !group ? <MacChatButton className="ringed" title="Create template" icon="square.and.arrow.up" onClick={share} /> : null}
-          <MacChatButton className="ringed" title="Close details" icon="xmark" onClick={close} />
-        </div>
-        {/* The column is the sheet's scroller, so it takes the focus when the sheet opens: the card around it
-            never scrolls, and a first PageDown aimed at the card would move nothing. */}
-        <div className="details-scroll" tabIndex={-1} data-autofocus>
-          {bot ? <Identity bot={bot} /> : null}
-          {bot && group ? (
-            <div className="group-details-content">
-              <CardSection title="Group activity">
-                {bot.meeting ? <GroupActionRow title="Meeting room" icon="person.2" onClick={() => setMeeting(true)} /> : null}
-                <GroupActionRow title="Group tasks" icon="checklist" onClick={() => setTasks(true)} />
-                <GroupActionRow title="Group inbox" icon="tray" onClick={() => setInbox(true)} />
-                <GroupActionRow title="Host storage" icon="internaldrive" onClick={() => setStorage(true)} />
-              </CardSection>
-              <TabChoice label="Group details" selection={tab === 'library' ? 'library' : 'details'} options={[{ id: 'details', label: 'Members' }, { id: 'library', label: 'Library' }]} onChange={setTab} />
-              {tab === 'library' ? <LibraryView botId={botId} openArtifact={openArtifact} /> : <CardSection title="Members"><GroupMembersList group={bot} editGroup={editGroup} /></CardSection>}
-            </div>
-          ) : (
-            <>
-              <TabChoice label="Conversation details" selection={tab} options={hasLibrary(store.hostVersion?.version) ? TABS : TABS.filter((t) => t.id !== 'library')} onChange={setTab} />
-              <div key={tab} className="details-tab fade-in">
-                {tab === 'details' ? (
-                  bot ? (
-                    <>
-                      <CardSection><GroupActionRow title="Host storage" icon="internaldrive" onClick={() => setStorage(true)} /></CardSection>
-                      <section className="details-section">
-                        <Text className="details-section-title">{tr('Reported context')}</Text>
-                        <Text as="div" size="callout" tone="secondary">{bot.contextUsage
-                          ? `${bot.contextUsage.used.toLocaleString()} / ${bot.contextUsage.size.toLocaleString()} · ${new Date(bot.contextUsage.reportedAt).toLocaleTimeString()}`
-                          : tr('Not reported by this agent')}</Text>
-                      </section>
-                      {bot.cwd ? <button className="member-row press" onClick={() => setBrowsingWorkspace(true)}><Icon name="folder" size={18} /> Browse workspace</button> : null}
-                      <WorkTimeline bot={bot} openCard={openCard} openThread={(itemId) => { opening(); openThread(itemId) }}>
-                        <RoutinesView botId={botId} initialId={routineId} />
-                        <DevServersSection bot={bot} />
-                      </WorkTimeline>
-                      <BotSettingsPanel botId={botId} part="often" />
-                    </>
-                  ) : null
-                ) : tab === 'computer' ? (
-                  bot ? <ComputerTab bot={bot} /> : null
-                ) : tab === 'library' ? (
-                  <LibraryView botId={botId} openArtifact={openArtifact} />
-                ) : tab === 'memory' ? (
-                  <MemoryCard botId={botId} />
-                ) : (
-                  <BotSettingsPanel botId={botId} part="rarely" />
-                )}
+      <div className="details-page">
+        {bot && group ? (
+          <>
+            {docked ? null : <div className="details-actions"><IconButton title="Close details" icon="xmark" size={26} onClick={close} /></div>}
+            <div className="details-scroll" tabIndex={-1} data-autofocus>
+              <Identity bot={bot} />
+              <div className="group-details-content">
+                <CardSection title="Group activity">
+                  <GroupActionRow title="Edit group" icon="person.2" onClick={editGroup} />
+                  {bot.meeting ? <GroupActionRow title="Meeting room" icon="person.2" onClick={() => setMeeting(true)} /> : null}
+                  <GroupActionRow title="Group tasks" icon="checklist" onClick={() => setTasks(true)} />
+                  <GroupActionRow title="Group inbox" icon="tray" onClick={() => setInbox(true)} />
+                  <GroupActionRow title="Host storage" icon="internaldrive" onClick={() => setStorage(true)} />
+                </CardSection>
+                <TabChoice label="Group details" selection={groupTab} options={[{ id: 'members', label: 'Members' }, { id: 'library', label: 'Library' }]} onChange={setGroupTab} />
+                {groupTab === 'library' ? <LibraryView botId={botId} openArtifact={openArtifact} /> : <CardSection title="Members"><GroupMembersList group={bot} editGroup={editGroup} /></CardSection>}
               </div>
-            </>
-          )}
-        </div>
+            </div>
+          </>
+        ) : bot ? (
+          <>
+            <div className="details-panes">
+              {layout.map((pane, at) => {
+                const task = tabTask(pane.shown)
+                const multi = pane.shown ? multiView(pane.shown) : null
+                return (
+                <PanelPane
+                  key={at}
+                  pane={pane}
+                  views={views}
+                  first={at === 0}
+                  actions={at > 0 || docked ? undefined : <>
+                    <IconButton title="Create template" icon="square.and.arrow.up" size={26} onClick={share} />
+                    <IconButton title="Split panel" icon="rectangle.split.1x2" size={26} onClick={splitPanel} />
+                    <IconButton title="Close details" icon="xmark" size={26} onClick={close} />
+                  </>}
+                  flush={!!multi || pane.shown === SIDE_CHAT.id || !!task}
+                  show={(id) => setStored(showView(layout, id, at))}
+                  close={(id) => {
+                    closeTerminal(store.client, id)
+                    setStored(closeView(layout, at, id))
+                  }}
+                  choose={() => setStored(showChooser(layout, at))}
+                >
+                  {multi ? <MultiTab bot={bot} thread={thread?.thread} tab={pane.shown!} />
+                    : pane.shown === SIDE_CHAT.id ? sideChat
+                    : task ? /* No window's bar here: the thread's status shows in the tab. */ <WindowBarSlots.Provider key={task.id} value={NO_BAR_SLOTS}><ThreadChat bot={bot} task={task} openChat={() => openCard(task.id)} /></WindowBarSlots.Provider>
+                    : pane.shown ? <div key={pane.shown} className="details-tab fade-in">{view(pane.shown, at)}</div> : null}
+                </PanelPane>
+                )
+              })}
+            </div>
+          </>
+        ) : null}
       </div>
-      {page.mounted && shown ? (
-        <div className={page.shown && reading ? 'details-page thread shown' : 'details-page thread'} inert={!reading}>
-          <WorkThread key={shown.id} botId={botId} task={shown} openArtifact={openArtifact} showInChat={showInChat} close={closeThread} />
-        </div>
-      ) : null}
       <Sheet open={storage} onClose={() => setStorage(false)} width={600} height={640}><StorageOverview /></Sheet>
       <Sheet open={meeting} onClose={() => setMeeting(false)} width={640} height={740}><MeetingRoom groupId={botId} /></Sheet>
       <Sheet open={tasks} onClose={() => setTasks(false)} width={640} height={740}>{bot && group ? <GroupTasks group={bot} /> : null}</Sheet>

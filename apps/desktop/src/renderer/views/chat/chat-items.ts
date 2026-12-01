@@ -1,6 +1,7 @@
 import { useRef } from 'react'
 import type { Entry } from '@shared/models'
 import { groupExchanges, type BotExchange, type ChatSlot } from './bot-exchange.ts'
+import { settledAs } from './requests.ts'
 import { selectedVersion, versionGroups, type VersionPick } from './message-versions.ts'
 
 export type ChatItem =
@@ -8,14 +9,13 @@ export type ChatItem =
   /** `versions`: a message the user edited, and where `entry` (the version shown) sits among them. */
   | { id: string; kind: 'entry'; entry: Entry; groupStart: boolean; versions?: Entry[]; versionIndex?: number }
   | { id: string; kind: 'exchanges'; entry: Entry; exchanges: BotExchange[] }
+  /** Approvals in a row that ended alike, as one line. */
+  | { id: string; kind: 'requests'; entry: Entry; entries: Entry[] }
 
 /**
  * Chat-visible entries plus time separators (gaps > 1 h) and author grouping. A bot's messages
  * arrive whole (Grok Bot's `send_message`); what it writes along the way is trace. Runs of bot
- * exchanges with one peer fold into one item.
- *
- * An edited message is one slot: it shows the version the reader picked (`picked`, by its first entry's id;
- * the newest by default) and that version's answers, where the message first was.
+ * exchanges with one peer fold into one item, and approvals in a row that ended alike into one.
  */
 export function buildChat(entries: Entry[], picked: ReadonlyMap<string, VersionPick> = new Map()): ChatItem[] {
   const out: ChatItem[] = []
@@ -49,6 +49,13 @@ export function buildChat(entries: Entry[], picked: ReadonlyMap<string, VersionP
     if (lastDate === null || date - lastDate > 3_600_000) {
       out.push({ id: `sep-${id}`, kind: 'separator', date })
       lastAuthor = null
+    }
+    const ending = settledAs(e)
+    const last = out.at(-1)
+    if (ending && last && last.kind !== 'separator' && settledAs(last.entry) === ending) {
+      out[out.length - 1] = last.kind === 'requests' ? { ...last, entries: [...last.entries, e] } : { id: last.id, kind: 'requests', entry: last.entry, entries: [last.entry, e] }
+      lastDate = e.createdAt
+      return
     }
     // In a group each bot is its own author.
     const author = e.kind === 'user' ? 'user' : e.kind === 'agent' ? `agent:${e.data.author ?? ''}` : e.kind

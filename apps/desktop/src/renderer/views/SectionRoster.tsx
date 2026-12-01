@@ -10,10 +10,10 @@ import { RosterLabel, RosterSection } from './RosterSection'
 interface Drag { name: string; order: string[]; at: Point; grab: Point; width: number }
 
 /** Sections move as blocks within one computer, including the unsectioned Bots group. */
-export function SectionRoster({ computerId, items, compact, folded, order, save, toggle, onContext, organize, row }: {
+export function SectionRoster({ computerId, items, compact = false, folded, order, save, toggle, onContext, organize, row }: {
   computerId: string
+  compact?: boolean
   items: RosterItem[]
-  compact: boolean
   folded: string[]
   order: string[]
   save: (names: string[]) => void

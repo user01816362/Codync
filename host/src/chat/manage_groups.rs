@@ -76,10 +76,10 @@ pub async fn call(hub: &Arc<Hub>, bot: &str, name: &str, args: &Value) -> Result
         approving.permission = crate::store::Permission::Ask;
         let detail = crate::chat::meetings::approval_detail(hub, args)?;
         approve(hub, &approving, "Create meeting room and invite delegates".into(), detail, deadline).await?;
-        return crate::chat::meetings::create(hub, args, Some(bot));
+        return crate::chat::meetings::create(hub, args, Some(source.owner()));
     }
     match name {
-        "list_groups" => list(hub, bot),
+        "list_groups" => list(hub, source.owner()),
         "create_group" => create(hub, &source, args).await,
         "update_group" => update(hub, &source, args).await,
         _ => bail!("unknown groups tool: {name}"),
@@ -90,7 +90,7 @@ fn list(hub: &Hub, actor: &str) -> Result<Value> {
     let rows = hub.store.bots()?;
     let bots: Vec<Value> = rows
         .iter()
-        .filter(|r| !r.deleted && !r.config.is_group())
+        .filter(|r| !r.deleted && !r.config.is_group() && !r.config.is_thread())
         .map(|r| json!({"id": r.config.id, "name": r.config.name, "hidden": r.config.hidden}))
         .collect();
     let groups: Vec<Value> = rows
@@ -127,7 +127,7 @@ async fn create(hub: &Arc<Hub>, source: &BotConfig, args: &Value) -> Result<Valu
     }
     let mut cfg: BotConfig = serde_json::from_value(json!({
         "id": "", "kind": "group", "name": name, "description": instructions,
-        "members": members, "createdBy": source.id,
+        "members": members, "createdBy": source.owner(),
     }))?;
     // A random look, as a client's new group gets, for what the manager didn't pick.
     AVATAR_COLORS[getrandom::u32()? as usize % AVATAR_COLORS.len()].clone_into(&mut cfg.avatar_color);
@@ -155,7 +155,7 @@ async fn update(hub: &Arc<Hub>, source: &BotConfig, args: &Value) -> Result<Valu
         .filter(|r| !r.deleted && r.config.is_group())
         .map(|r| r.config)
         .context("unknown group")?;
-    anyhow::ensure!(super::meetings::visible(hub, &before, &source.id), "you are not invited to this room");
+    anyhow::ensure!(super::meetings::visible(hub, &before, source.owner()), "you are not invited to this room");
     let mut fields = Map::new();
     if let Some(name) = text(args, "name")? {
         fields.insert("name".into(), checked_name(&name)?.into());

@@ -6,7 +6,7 @@ import UniformTypeIdentifiers
 /// The message box under a chat: send, or stop while the bot (or the group) is working
 /// there. A leading `/` lists commands (a group's act on its bots); in a group, typing `@`
 /// lists its bots. Under a task's thread (`workThread`) it takes text, and files where the computer takes them: no
-/// dictation, commands or call.
+/// dictation, commands or call. A new thread's (`start`) takes text only, with what the thread runs on in its row.
 struct Composer: View {
     let botId: String
     /// The message the next send quotes, shown above the field until sent or cancelled.
@@ -21,6 +21,10 @@ struct Composer: View {
     var onInterrupt: (() -> Void)?
     /// An artifact's viewer: every message is about the artifact (a reply to its card), from a draft of its own.
     var artifact: Artifact?
+    /// Under a task's thread: Stop while it runs, which asks before it stops the thread.
+    var stopThread: (() -> Void)?
+    /// A new thread's box: its own draft, what it runs on in the row, and its send.
+    var start: ComposerStart?
     @Environment(BotStore.self) private var model
     @Environment(\.workThread) private var thread
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -40,16 +44,18 @@ struct Composer: View {
     @State private var photoItems: [PhotosPickerItem] = []
     @FocusState private var focused: Bool
     @State private var dictation = Dictation()
-    /// One line of the field's text, following Dynamic Type: the send button centers on the last line.
-    @ScaledMetric(relativeTo: .body) private var lineHeight: CGFloat = 22
+    /// A new thread's send while it is on its way, cancelled when the box goes.
+    @State private var starting: Task<Void, Never>?
 
     private var bot: Bot? { model.bots[botId] }
     private var draftKey: String {
         if let editingMessage { return "edit:\(editingMessage.id)" }
-        return thread?.draftKey ?? artifact.map(BotStore.artifactDraftKey) ?? botId
+        return start?.draftKey ?? thread?.draftKey ?? artifact.map(BotStore.artifactDraftKey) ?? botId
     }
-    /// The chat's own turn, which its Stop is for; a thread's Stop is in its header.
-    private var working: Bool { thread == nil && bot?.isWorking(in: botId) == true }
+    /// The task a thread's box writes to.
+    private var threadTask: WorkTask? { thread.flatMap { thread in bot?.work.first { $0.id == thread.taskId } } }
+    /// The turn its Stop is for: the chat's own, or the thread's task while it runs.
+    private var working: Bool { start != nil ? false : thread == nil ? bot?.isWorking(in: botId) == true : threadTask?.status.isLive == true }
 
     private var isEmpty: Bool {
         let blank = draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
@@ -57,6 +63,7 @@ struct Composer: View {
     }
 
     private var canSend: Bool {
+        if let start { return start.ready && !isEmpty && starting == nil && model.connection == .online }
         // A thread's message has no mailbox to wait in.
         if thread != nil { return !isEmpty && !model.isOffline }
         // Offline computers still take text: the relay holds it for them, or with no relay this phone does.
@@ -65,15 +72,21 @@ struct Composer: View {
 
     /// A thread takes files only where its host says so (`talkFiles`).
     private var canAttach: Bool {
-        guard let bot else { return false }
-        guard editingMessage == nil else { return false }
-        guard let thread else { return true }
-        return bot.work.first { $0.id == thread.taskId }?.talkFiles == true
+        guard start == nil, editingMessage == nil, let bot else { return false }
+        guard thread != nil else { return true }
+        return threadTask?.talkFiles == true
+    }
+
+    /// Where the field's own Paste puts images: the attachments, where the box takes files.
+    private var pasteTarget: (([NSItemProvider]) -> Void)? {
+        guard canAttach else { return nil }
+        return { attachPasted($0) }
     }
 
     private var placeholder: String {
         let name = bot?.name ?? ""
         if editingMessage != nil { return L10n.tr("Edit message") }
+        if start != nil { return L10n.tr("What should it work on?") }
         if thread != nil { return L10n.tr("Message this thread") }
         if let artifact { return L10n.tr("Message about “{title}”").replacingOccurrences(of: "{title}", with: artifact.title) }
         if replyingTo != nil { return L10n.tr("Reply…") }
@@ -84,7 +97,7 @@ struct Composer: View {
 
     /// The group's bots whose name holds the `@partial` at the end of the draft.
     private var suggestions: [Bot] {
-        guard bot?.isGroup == true, let query = mentionQuery(draft, members: members) else { return [] }
+        guard start == nil, bot?.isGroup == true, let query = mentionQuery(draft, members: members) else { return [] }
         return members.filter { query.isEmpty || $0.name.localizedCaseInsensitiveContains(query) }
     }
 
@@ -93,17 +106,16 @@ struct Composer: View {
 
     /// The bot's `/` commands while the draft is `/partial`.
     private var commands: [SlashCommand] {
-        guard thread == nil, let query = SlashCommands.query(draft) else { return [] }
-        return SlashCommands.list(for: bot, members: members, query: query, skills: model.installedSkills)
+        guard thread == nil, start == nil, let query = SlashCommands.query(draft) else { return [] }
+        return SlashCommands.list(for: bot, members: members, query: query, skills: model.installedSkills,
+                                   hostVersion: model.hostVersion?.version)
     }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
             if !queued.isEmpty {
-                // Over the box, past the + button.
                 QueuedMessages(entries: queued)
-                    .padding(.leading, 16 + (canAttach ? fieldHeight + 8 : 0))
-                    .padding(.trailing, 16)
+                    .padding(.horizontal, 16)
                     .transition(.move(edge: .bottom).combined(with: .opacity))
             }
             if !commands.isEmpty {
@@ -123,34 +135,24 @@ struct Composer: View {
         .animation(Motion.reduced(Motion.layout, reduceMotion), value: queued.isEmpty)
     }
 
-    private var fieldPadding: CGFloat { 10 }
     private var buttonSize: CGFloat { 34 }
-    private var boxPadding: CGFloat { 6 }
-    /// The one-line field's height; the + circle matches it.
-    private var fieldHeight: CGFloat { max(textLineHeight + 2 * fieldPadding, buttonSize) + 2 * boxPadding }
-    private var textLineHeight: CGFloat {
-        lineHeight
-    }
 
     private var field: some View {
-        HStack(alignment: .bottom, spacing: 8) {
-            if canAttach { addButton }
-            VStack(alignment: .leading, spacing: 0) {
-                if editingMessage != nil {
-                    editingBar.transition(.move(edge: .bottom).combined(with: .opacity))
-                }
-                if let replyingTo {
-                    quoteBar(replyingTo).transition(.move(edge: .bottom).combined(with: .opacity))
-                }
-                if !files.isEmpty, editingMessage == nil {
-                    fileChips.transition(.move(edge: .bottom).combined(with: .opacity))
-                }
-                box
+        VStack(alignment: .leading, spacing: 0) {
+            if editingMessage != nil {
+                editingBar.transition(.move(edge: .bottom).combined(with: .opacity))
             }
-            .glass(in: RoundedRectangle(cornerRadius: 24, style: .continuous))
-            // Lines, not the text: an animated transaction on every keystroke breaks IME composition.
-            .animation(Motion.layout, value: draft.count(where: \.isNewline))
+            if let replyingTo {
+                quoteBar(replyingTo).transition(.move(edge: .bottom).combined(with: .opacity))
+            }
+            if !files.isEmpty {
+                fileChips.transition(.move(edge: .bottom).combined(with: .opacity))
+            }
+            box
         }
+        .glass(in: RoundedRectangle(cornerRadius: 24, style: .continuous))
+        // Lines, not the text: an animated transaction on every keystroke breaks IME composition.
+        .animation(Motion.layout, value: draft.count(where: \.isNewline))
         .animation(Motion.layout, value: files.map(\.id))
         .animation(Motion.reduced(Motion.layout, reduceMotion), value: replyingTo?.id)
         .animation(Motion.reduced(Motion.layout, reduceMotion), value: editingMessage?.id)
@@ -210,7 +212,7 @@ struct Composer: View {
         return Button {
             switch state {
             case .interrupt: onInterrupt?()
-            case .stop: model.stop(botId)
+            case .stop: if thread == nil { model.stop(botId) } else { stopThread?() }
             case .call:
                 // The call takes the microphone.
                 dictation.stop()
@@ -271,28 +273,40 @@ struct Composer: View {
                       message: dictation.failure, cancel: "OK") { [] }
     }
 
+    /// Two layers, as on the desktop: the field on top; under it the + for files, what the bot runs on, the mic and
+    /// send / stop / call.
     private var box: some View {
-        HStack(alignment: .bottom, spacing: 8) {
+        VStack(alignment: .leading, spacing: 4) {
             TextField(placeholder, text: $input.text, selection: $input.selection, axis: .vertical)
                 .writingDirection(strategy: .contentBased)
                 .lineLimit(1...8)
                 .font(.body)
                 .textFieldStyle(.plain)
                 .focused($focused)
+                // The field's own Paste (edit menu, ⌘V) attaches copied images, as + → Paste does.
+                .pastesImages(pasteTarget)
                 // A hardware keyboard's Return (⌘↩ too) submits the field and ends editing.
                 .onSubmit(newline)
-                .padding(.vertical, fieldPadding)
-            if thread == nil {
-                micButton
-                    .padding(.bottom, max(0, (textLineHeight + 2 * fieldPadding - buttonSize) / 2))
+                .padding(.horizontal, 10)
+                .padding(.top, 8)
+            HStack(spacing: 8) {
+                if canAttach { addButton }
+                Spacer(minLength: 0)
+                // A bot's own chat: a group's bots each run on their own; a thread, on its task's agent, fixed.
+                if let start { start.controls }
+                if thread == nil, start == nil, let bot, !bot.isGroup { ModelChip(bot: bot) }
+                if let bot, let threadTask { ThreadComposerChips(bot: bot, task: threadTask) }
+                if thread == nil, start == nil { micButton.layoutPriority(1) }
+                if starting != nil {
+                    Spinner().frame(width: buttonSize, height: buttonSize)
+                } else {
+                    trailingButton
+                        .layoutPriority(1)
+                        .animation(Motion.layout, value: isEmpty)
+                }
             }
-            trailingButton
-                .padding(.bottom, max(0, (textLineHeight + 2 * fieldPadding - buttonSize) / 2))
-                .animation(Motion.layout, value: isEmpty)
         }
-        .padding(.leading, 18)
-        .padding(.trailing, 6)
-        .padding(.vertical, boxPadding)
+        .padding(8)
         .onChange(of: draftKey, initial: true) {
             dictation.stop()
             draft = model.composerDraft(for: draftKey)
@@ -307,7 +321,10 @@ struct Composer: View {
             replyingTo = nil
         }
         .onChange(of: replyingTo?.id) { if replyingTo != nil { focused = true } }
-        .onDisappear { dictation.stop() }
+        .onDisappear {
+            dictation.stop()
+            starting?.cancel()
+        }
         .onChange(of: draft) { _, value in
             model.setComposerDraft(value, for: draftKey)
             // Starting a command: list the computer's skills again.
@@ -363,19 +380,22 @@ struct Composer: View {
                 var items = [MenuItem("Photos", icon: "photo.on.rectangle") { pickingPhotos = true },
                              MenuItem("Files", icon: "folder") { pickingFiles = true }]
                 if UIPasteboard.general.hasImages || UIPasteboard.general.hasURLs {
-                    items.append(MenuItem("Paste", icon: "doc.on.clipboard") { pasteFiles() })
+                    items.append(MenuItem("Paste", icon: "doc.on.clipboard") {
+                        attachPasted(UIPasteboard.general.itemProviders)
+                    })
                 }
                 return items
             } label: { addLabel }
                 .accessibilityLabel("Add files")
     }
 
+    /// A light circle, as the mic's capsule.
     private var addLabel: some View {
         Image(systemName: "plus")
-            .font(.system(size: 18, weight: .medium))
+            .font(.system(size: 16, weight: .medium))
             .foregroundStyle(Palette.text)
-            .frame(width: fieldHeight, height: fieldHeight)
-            .glass(in: Circle())
+            .frame(width: buttonSize, height: buttonSize)
+            .background(Palette.bubbleAgent, in: Circle())
             .contentShape(Circle())
     }
 
@@ -403,21 +423,28 @@ struct Composer: View {
         })
     }
 
-    private func append(_ new: [OutgoingFile]) {
-        guard canAttach else { return }
+    /// Adds what fits; returns how many were added.
+    @discardableResult private func append(_ new: [OutgoingFile]) -> Int {
+        guard canAttach else { return 0 }
+        var added = 0
         for file in new {
             guard file.data.count <= OutgoingFile.maxSize else {
                 model.lastError = "\(file.name) is larger than 100 MB."
                 continue
             }
             files.append(file)
+            added += 1
         }
+        return added
     }
 
-    /// Images (or files) on the clipboard become attachments.
-    private func pasteFiles() {
-        let providers = UIPasteboard.general.itemProviders
-        Task { append(await PickedFile.load(providers)) }
+    /// What a paste carries (+ → Paste, or the field's own Paste) goes out with the next message.
+    private func attachPasted(_ providers: [NSItemProvider]) {
+        Task {
+            let pasted = await PickedFile.load(providers)
+            append(pasted)
+
+        }
     }
 
         /// Photos go out as JPEG: HEIC isn't something every agent can read.
@@ -444,6 +471,8 @@ struct Composer: View {
         case .fast:
             model.toggleFastMode(bot)
             draft = ""
+        case .side:
+            draft = "/side "
         case .skill(let id), .agent(let id, _):
             draft = "/\(id) "
         }
@@ -462,8 +491,8 @@ struct Composer: View {
         if dictation.busy { return dictation.finish(then: submit) }
         // A start still waiting (key check, permission) never opens the microphone after the send.
         dictation.stop()
-        if editingMessage == nil, thread == nil, files.isEmpty,
-           let command = SlashCommands.builtIn(for: bot, members: members, draft: draft) { return run(command) }
+        if editingMessage == nil, thread == nil, start == nil, files.isEmpty,
+           let command = SlashCommands.builtIn(for: bot, members: members, draft: draft, hostVersion: model.hostVersion?.version) { return run(command) }
         guard canSend else { return }
         if let target = editingMessage {
             let (text, key) = (draft, draftKey)
@@ -479,6 +508,7 @@ struct Composer: View {
             }
             return
         }
+        if let start { return send(start) }
         // The store's copy follows the box a view update late: a transcript just put in is not in it yet.
         model.setComposerDraft(draft, for: draftKey)
         withAnimation(Motion.reduced(Motion.conversation, reduceMotion)) {
@@ -489,4 +519,22 @@ struct Composer: View {
             replyingTo = nil
         }
     }
+
+    /// A new thread's send: the box keeps its text until the computer took it.
+    private func send(_ start: ComposerStart) {
+        let text = draft
+        starting = Task {
+            if await start.send(text), !Task.isCancelled { draft = "" }
+            starting = nil
+        }
+    }
+}
+
+/// A new thread's box (the desktop's composer with `thread.send`): its draft, whether it can go, what the thread runs
+/// on in the box's row, and the send, true once the computer took it.
+struct ComposerStart {
+    var draftKey: String
+    var ready: Bool
+    var controls: AnyView
+    var send: (String) async -> Bool
 }

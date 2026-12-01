@@ -43,7 +43,7 @@ pub fn call(hub: &Arc<Hub>, bot: &str, name: &str, args: &Value) -> Result<Value
     let sender = agent(hub, bot)?;
     if name == "send_group_mail" {
         let destination = group(hub, string(args, "groupId")?)?;
-        let source = source_chat(hub, &sender)?;
+        let source = source_chat(hub, &sender, bot)?;
         ensure!(source != destination.id, "reply normally in your current group instead of mailing it");
         let subject = string(args, "subject")?.trim();
         ensure!(!subject.is_empty() && subject.chars().count() <= 160, "subject must contain 1–160 characters");
@@ -101,7 +101,7 @@ pub fn call(hub: &Arc<Hub>, bot: &str, name: &str, args: &Value) -> Result<Value
             "reply":hub.store.entry(&format!("{}:reply", entry.id)).map(|entry| entry.data)}));
     }
     ensure!(
-        data["status"] == "approved" && data["handler"] == bot && destination.members.contains(&sender.id),
+        data["status"] == "approved" && data["handler"] == sender.id && destination.members.contains(&sender.id),
         "only the designated current member can reply to approved mail"
     );
     ensure!(hub.store.entry(&format!("{}:delivery", entry.id)).is_some(), "mail has not been delivered yet");

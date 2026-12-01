@@ -158,9 +158,6 @@ public struct ChatView: View {
             .onChange(of: model.cardRequest?.task.id, initial: true) { _, _ in
                 if let task = model.takeCardRequest(for: botId) { showCard(task) }
             }
-            .onChange(of: model.threadRequest?.task.id, initial: true) { _, _ in
-                if let task = model.takeThreadRequest(for: botId) { details = DetailsRequest(thread: task) }
-            }
             .onChange(of: model.voiceCallRequest, initial: true) { _, _ in
                 if model.takeVoiceCallRequest(for: botId) { startShortcutCall() }
             }
@@ -183,8 +180,7 @@ public struct ChatView: View {
             .codyncSheet(item: $details) { request in
                 // A card is in this chat: another bot's details (a group member's) have none to go to.
                 let own = (request.botId ?? botId) == botId
-                BotDetailsView(botId: request.botId ?? botId, request: request, openCard: own ? { showCard($0) } : nil,
-                               openInChat: own ? { showInChat($0.id) } : nil) { artifact in
+                BotDetailsView(botId: request.botId ?? botId, request: request, openCard: own ? { showCard($0) } : nil) { artifact in
                     details = nil
                     openArtifact = artifact
                 }
@@ -218,13 +214,6 @@ public struct ChatView: View {
         if let shown { reveal(shown) }
     }
 
-    /// Closes the details over the chat and brings the entry `id` into view: what a task's thread says it put
-    /// here. Only among the loaded messages, like a quote.
-    private func showInChat(_ id: String) {
-        details = nil
-        if let shown = rowId(of: id) { reveal(shown) }
-    }
-
     /// The chat's row that shows the entry `id`.
     private func rowId(of id: String) -> String? {
         chatItems.first { if case .entry(let e, _) = $0.kind { e.id == id } else { false } }?.id
@@ -250,6 +239,11 @@ public struct ChatView: View {
             TimeSeparator(date: date)
         case .exchanges(let group):
             BotMessageRow(group: group) { botChat = BotChatTarget(id: group.peerId) }
+        case .requests(let entries):
+            RequestRun(entries: entries) { e in
+                PermissionCard(entry: e, hostName: model.hostName, answering: model.answering[e.id], respond: { model.respond(e, option: $0) }, showsEnding: false)
+            }
+            .padding(.top, 12)
         case .entry(let e, let groupStart):
             if e.kind == "notice", let id = e.data.routineId {
                 RoutineNoticeRow(entry: e) { openRoutine(id) }
@@ -393,6 +387,8 @@ struct ChatItem: Identifiable {
         case entry(Entry, groupStart: Bool)
         /// Main chat only: consecutive bot-to-bot exchanges with one peer.
         case exchanges(BotExchangeGroup)
+        /// Approvals in a row that ended alike, as one line.
+        case requests([Entry])
     }
 
     let id: String
@@ -447,6 +443,17 @@ struct ChatItem: Identifiable {
                 out.append(ChatItem(id: entryId, kind: .exchanges(group)))
                 lastAuthor = nil
             case .entry(let entry):
+                if let ending = Request.ending(entry), let last = out.last {
+                    switch last.kind {
+                    case .entry(let prev, _) where Request.ending(prev) == ending:
+                        out[out.count - 1] = ChatItem(id: last.id, kind: .requests([prev, entry]))
+                        return
+                    case .requests(let run) where run.first.flatMap(Request.ending) == ending:
+                        out[out.count - 1] = ChatItem(id: last.id, kind: .requests(run + [entry]))
+                        return
+                    default: break
+                    }
+                }
                 // In a group each bot is its own author.
                 let author = entry.kind == "user" ? "user" : entry.kind == "agent" ? "agent:\(entry.data.author ?? "")" : entry.kind
                 out.append(ChatItem(id: entryId, kind: .entry(entry, groupStart: author != lastAuthor),

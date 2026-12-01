@@ -436,6 +436,8 @@ pub fn tools() -> Vec<Value> {
 }
 
 pub fn call(hub: &Arc<Hub>, bot: &str, name: &str, args: &Value) -> Result<Value> {
+    let source = super::group_delivery::agent(hub, bot)?;
+    let bot = source.id.as_str();
     let id = string(args, "groupId")?;
     let (group, entry) = room(hub, id)?;
     current(hub, &group, &entry.data["meeting"], bot)?;

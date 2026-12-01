@@ -10,6 +10,7 @@ import { useTr } from '../lib/use-language'
 import './computer-roster.css'
 
 interface Props {
+  compact?: boolean
   name: string
   count: number
   /** Its bots' unread messages, shown while it's folded. */
@@ -17,7 +18,6 @@ interface Props {
   /** Its unread count a card waiting on the user: the folded badge takes the needs-you colour. */
   waiting: boolean
   folded: boolean
-  compact: boolean
   toggle: () => void
   onContext: (x: number, y: number) => void
   drag?: ReturnType<typeof pointerDrag>
@@ -26,7 +26,7 @@ interface Props {
 }
 
 /** A section the user made (Slack's custom sidebar sections): its header folds its rows. */
-export function RosterSection({ name, count, unread, waiting, folded, compact, toggle, onContext, drag, move, children }: Props) {
+export function RosterSection({ compact = false, name, count, unread, waiting, folded, toggle, onContext, drag, move, children }: Props) {
   const tr = useTr()
   const section = useRef<HTMLElement>(null)
   useSlide(section)
@@ -40,7 +40,7 @@ export function RosterSection({ name, count, unread, waiting, folded, compact, t
           e.preventDefault()
           onContext(e.clientX, e.clientY)
         }}>
-        <HStack gap={5} justify={compact ? 'center' : undefined}>
+        <HStack gap={5}>
           <span className={`computer-roster-chevron ${folded ? 'collapsed' : ''}`}><Icon name="chevron.down" size={9} /></span>
           {!compact ? <Icon name="folder" size={13} color="var(--secondary)" /> : null}
           {!compact ? <Text dir="auto" size="caption" weight="semibold" truncate grow>{name}</Text> : null}
@@ -62,7 +62,7 @@ export function RosterSection({ name, count, unread, waiting, folded, compact, t
 
 /** The plain "Unassigned" label over the bots in no section, set like a section's name; it folds nothing.
  *  The narrow rail drops its text, as headers drop their names, and keeps the gap. */
-export function RosterLabel({ compact, drag, move, organize }: { compact: boolean; organize?: () => void; drag?: ReturnType<typeof pointerDrag>; move?: (offset: number) => void }) {
+export function RosterLabel({ compact = false, drag, move, organize }: { compact?: boolean; organize?: () => void; drag?: ReturnType<typeof pointerDrag>; move?: (offset: number) => void }) {
   const tr = useTr()
   const label = useRef<HTMLButtonElement>(null)
   useSlide(label)

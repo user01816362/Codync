@@ -84,6 +84,7 @@ const HELP: &[(&str, &str, &str)] = &[
     ("BOTS", "M", "memory"),
     ("BOTS", "^k session", "new session: fresh agent context; the chat stays"),
     ("BOTS", "R", "details: threads, event box, routines, recent"),
+    ("BOTS", "f", "workflows"),
     ("BOTS", "↵ X", "details, on a task: its thread / stop"),
     ("BOTS", "F C D A", "details, on a task: first / cut in / drop / try again"),
     ("BOTS", "i S D", "a task's thread: write to it / send now / take back"),
@@ -149,7 +150,8 @@ pub(super) fn help(buf: &mut Buffer, area: Rect, filter: &Editor, work: bool) {
             section = sec;
         }
         put(buf, x, y, 11, k, t.bold.patch(t.panel));
-        put(buf, x + 12, y, col_w.saturating_sub(13), d, t.secondary.patch(t.panel));
+        let label = tr(d);
+        put(buf, x + 12, y, col_w.saturating_sub(13), label.as_ref(), t.secondary.patch(t.panel));
         y += 1;
         shown += 1;
     }

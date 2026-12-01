@@ -40,7 +40,7 @@ pub fn call(hub: &Arc<Hub>, bot: &str, name: &str, args: &Value) -> Result<Value
             .bots()?
             .into_iter()
             .filter(|row| !row.deleted && row.config.is_group())
-            .filter(|row| super::meetings::visible(hub, &row.config, bot))
+            .filter(|row| super::meetings::visible(hub, &row.config, &source.id))
             .map(|row| {
                 json!({"id":row.config.id,"name":row.config.name,"purpose":row.config.description,
                 "member":row.config.members.contains(&source.id)})
@@ -53,9 +53,9 @@ pub fn call(hub: &Arc<Hub>, bot: &str, name: &str, args: &Value) -> Result<Value
         target.members.contains(&source.id),
         "you are not a member of this group; do not read or post to its conversation"
     );
-    super::meetings::access(hub, &target.id, bot)?;
+    super::meetings::access(hub, &target.id, &source.id)?;
     if name == "post_group_message" {
-        super::meetings::active(hub, &target.id, bot)?;
+        super::meetings::active(hub, &target.id, &source.id)?;
     }
     if name == "list_group_tasks" {
         let entries = hub.store.group_tasks(&target.id)?;
@@ -84,7 +84,7 @@ pub fn call(hub: &Arc<Hub>, bot: &str, name: &str, args: &Value) -> Result<Value
         }).collect();
         return Ok(json!({"groupId":target.id,"messages":messages}));
     }
-    let from = source_chat(hub, &source)?;
+    let from = source_chat(hub, &source, bot)?;
     ensure!(from != target.id, "this is the group currently asking you; write your final reply to the room instead");
     let text = string(args, "text")?.trim();
     ensure!(!text.is_empty() && text.len() <= 32768, "text must be nonempty and at most 32 KiB");
@@ -119,6 +119,14 @@ pub(super) fn string<'a>(args: &'a Value, key: &str) -> Result<&'a str> {
 
 pub(super) fn agent(hub: &Hub, id: &str) -> Result<BotConfig> {
     let row = hub.store.bot(id)?.filter(|row| !row.deleted && !row.config.is_group()).context("unknown bot")?;
+    if row.config.is_room() {
+        return hub
+            .store
+            .bot(row.config.owner())?
+            .filter(|row| !row.deleted && !row.config.is_group() && !row.config.is_thread())
+            .map(|row| row.config)
+            .context("group reply thread's bot is unavailable");
+    }
     Ok(row.config)
 }
 
@@ -127,8 +135,8 @@ pub(super) fn group(hub: &Hub, id: &str) -> Result<BotConfig> {
     Ok(row.config)
 }
 
-pub(super) fn source_chat(hub: &Hub, source: &BotConfig) -> Result<String> {
-    let chat = hub.runtime(&source.id).lane.map_or_else(|| source.id.clone(), |lane| lane.chat);
+pub(super) fn source_chat(hub: &Hub, source: &BotConfig, caller: &str) -> Result<String> {
+    let chat = hub.runtime(caller).lane.map_or_else(|| source.id.clone(), |lane| lane.chat);
     if chat != source.id {
         ensure!(group(hub, &chat)?.members.contains(&source.id), "you no longer belong to the source group");
         super::meetings::access(hub, &chat, &source.id)?;
