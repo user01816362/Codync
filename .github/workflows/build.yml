@@ -19,9 +19,9 @@ concurrency:
 jobs:
   # One macOS job on purpose: two jobs asking for a macOS arm64 runner at once race for
   # scarce capacity, and a job that waits 15 minutes without one is cancelled.
-  # `xcode-27` is GitHub's macOS 27 image, with Xcode 27 as the default.
+  # Match upstream's macOS release runner; the phone target requires iOS 26.
   macos:
-    runs-on: xcode-27
+    runs-on: macos-26
     steps:
       - uses: actions/checkout@v7
 
