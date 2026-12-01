@@ -211,7 +211,7 @@ public struct ThreadList: View {
         if task.thread != nil { go.append(MenuItem("Open thread", icon: "arrow.triangle.branch") { thread = ThreadTarget(of: item.of, task: task) }) }
         if let pr = task.pr {
             go.append(MenuItem("Open pull request", icon: "arrow.triangle.pull") {
-                openURL.open(pr.url, as: .pullRequest)
+                openURL(pr.url)
             })
         }
         // The box of threads without a bot has no chat of its own.

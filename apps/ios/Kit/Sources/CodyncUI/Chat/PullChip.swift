@@ -41,7 +41,7 @@ struct PullChip: View {
 
     var body: some View {
         Button {
-            openURL.open(pr.url, as: .pullRequest)
+            openURL(pr.url)
         } label: {
             PullGlyph(pr: pr, size: 18)
         }
@@ -58,7 +58,7 @@ struct PullRowMark: View {
 
     var body: some View {
         Button {
-            openURL.open(pr.url, as: .pullRequest)
+            openURL(pr.url)
         } label: {
             PullGlyph(pr: pr, size: 15)
                 .padding(4)

@@ -273,7 +273,7 @@ struct ThreadChatView: View {
 
     @ViewBuilder private func composer(_ task: WorkTask, queued: [Entry]) -> some View {
         if takesMessages(task) {
-            Composer(botId: botId, replyingTo: .constant(nil), queued: queued, stopThread: { confirmingStop = true })
+            Composer(botId: botId, replyingTo: .constant(nil), editingMessage: .constant(nil), queued: queued, stopThread: { confirmingStop = true })
                 .disabled(model.isOffline)
         } else if let line = task.readOnlyLine {
             HStack(spacing: 8) {

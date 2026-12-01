@@ -118,7 +118,7 @@ public struct NewThreadView: View {
     @ViewBuilder private var footer: some View {
         if let box = target ?? plain ?? bots.lazy.compactMap({ store($0.ref.computerId) }).first {
             VStack(alignment: .leading, spacing: 0) {
-                Composer(botId: bot?.bot.id ?? "", replyingTo: .constant(nil),
+                Composer(botId: bot?.bot.id ?? "", replyingTo: .constant(nil), editingMessage: .constant(nil),
                          start: ComposerStart(draftKey: Self.draftKey, ready: ready, controls: AnyView(controls), send: send))
                     .environment(box)
                     // One draft per computer: another computer's box loads its own.
