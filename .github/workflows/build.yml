@@ -19,9 +19,9 @@ concurrency:
 jobs:
   # One macOS job on purpose: two jobs asking for a macOS arm64 runner at once race for
   # scarce capacity, and a job that waits 15 minutes without one is cancelled.
-  # Match upstream's macOS release runner; the phone target requires iOS 26.
+  # Intel avoids the constrained ARM64 runner pool; packaging still targets Apple Silicon.
   macos:
-    runs-on: macos-26
+    runs-on: macos-26-intel
     steps:
       - uses: actions/checkout@v7
 
