@@ -95,7 +95,11 @@ impl Actor {
             };
         }
         self.prompt_id = Some(kept.prompt);
-        self.hub.team.start_turn(&self.cfg.id, crate::chat::team::Turn::Chat(0));
+        self.hub.team.start_turn_with_collaboration(
+            &self.cfg.id,
+            crate::chat::team::Turn::Chat(0),
+            kept.message.clone(),
+        );
         // What its memory folders change from here is this turn's, as `start_turn` marks it.
         let asked = kept.message.clone().filter(|_| !self.cfg.is_thread());
         crate::chat::memory::turns::begin_turn(&self.cfg, &kept.session, asked);
