@@ -233,7 +233,23 @@ jobs:
           # Gatekeeper still quarantines a download: FORK.md has the one `xattr` command.
           # Asset names match the upstream release, so a download reads the same.
           ditto -c -k --keepParent "$APP" "dist/codync-macos.zip"
-          hdiutil create -volname "Codync" -srcfolder "$APP" -ov -format UDZO "dist/codync-macos.dmg"
+          # Hosted macOS runners can briefly hold disk resources after signing/copying.
+          # Retry only that transient failure; other errors still fail immediately.
+          for attempt in 1 2 3 4 5; do
+            if hdiutil create -volname "Codync" -srcfolder "$APP" -ov -format UDZO "dist/codync-macos.dmg" \
+              > "$RUNNER_TEMP/codync-dmg.log" 2>&1; then
+              cat "$RUNNER_TEMP/codync-dmg.log"
+              break
+            fi
+            cat "$RUNNER_TEMP/codync-dmg.log"
+            if [ "$attempt" -eq 5 ] || ! grep -q 'Resource busy' "$RUNNER_TEMP/codync-dmg.log"; then
+              exit 1
+            fi
+            rm -f dist/codync-macos.dmg
+            sync
+            sleep "$((attempt * 3))"
+          done
+          hdiutil verify "dist/codync-macos.dmg"
           (cd dist && shasum -a 256 codync-macos.zip > codync-macos.zip.sha256 \
             && shasum -a 256 codync-macos.dmg > codync-macos.dmg.sha256)
           cat dist/codync-macos.zip.sha256 dist/codync-macos.dmg.sha256
