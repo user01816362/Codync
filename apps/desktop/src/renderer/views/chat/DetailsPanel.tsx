@@ -112,7 +112,7 @@ export function DetailsPanel({ botId, routineId, editGroup, openArtifact, openCa
         <Text as="div" size="callout" tone="secondary">{bot.contextUsage ? `${bot.contextUsage.used.toLocaleString()} / ${bot.contextUsage.size.toLocaleString()} · ${new Date(bot.contextUsage.reportedAt).toLocaleTimeString()}` : tr('Not reported by this agent')}</Text>
       </section>
       {bot.cwd ? <GroupActionRow title="Browse workspace" icon="folder" onClick={() => setBrowsingWorkspace(true)} /> : null}
-      <WorkTimeline bot={bot} openCard={openCard} openThread={(taskId) => setStored(showView(layout, threadTab(taskId), at))}>
+      <WorkTimeline bot={bot} openCard={openCard} openThread={(taskId) => setStored(showView(layout, threadTab(taskId), at))} openSettings={() => setStored(showView(layout, 'settings', at))}>
         <RoutinesView botId={botId} initialId={routineId} />
         <DevServersSection bot={bot} />
       </WorkTimeline>

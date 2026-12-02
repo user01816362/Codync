@@ -59,7 +59,7 @@ export function RichContentPreview({ source, language, renderMarkdown }: { sourc
     <Sheet open={expanded} onClose={() => setExpanded(false)} width={960} height={760}>
       <div className="sidechat">
         <ModalHeader title={`${language || 'Code'} preview`} trailing={<IconButton title="Copy" icon="square.on.square" onClick={() => window.codync.app.copy(source)} />} />
-        {shown === html && <iframe title={`${language || 'Code'} expanded preview`} sandbox="allow-scripts" referrerPolicy="no-referrer" style={{ width: '100%', flex: 1, minHeight: 0, border: 0 }} src={artifactFrameURL(id, revision, true)} />}
+        {shown === html && <iframe title={`${language || 'Code'} expanded preview`} sandbox="allow-scripts" referrerPolicy="no-referrer" className="preview-frame-fill" src={artifactFrameURL(id, revision, true)} />}
       </div>
     </Sheet>
   </div>

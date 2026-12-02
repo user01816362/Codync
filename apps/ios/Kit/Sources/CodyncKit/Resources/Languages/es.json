@@ -2751,5 +2751,21 @@
   "As the bot is set to work.": "Como esté configurado el bot.",
   "The first rule that matches decides: a rule naming one sender or bot comes before the others.": "Decide la primera regla que coincide: una regla que nombra un remitente o bot va antes que las demás.",
   "Who may do what here": "Quién puede hacer qué aquí",
-  "←/→ level · a add rule · x delete rule or revoke app · s routines and workflows · n new app · r renew · esc closes": "←/→ nivel · a añadir regla · x borrar regla o revocar app · s rutinas y workflows · n nueva app · r renovar · esc cierra"
+  "←/→ level · a add rule · x delete rule or revoke app · s routines and workflows · n new app · r renew · esc closes": "←/→ nivel · a añadir regla · x borrar regla o revocar app · s rutinas y workflows · n nueva app · r renovar · esc cierra",
+  "Needs-you count on app icon": "Pendientes en el icono de la app",
+  "Unread": "Sin leer",
+  "Waiting: {agent} usage near limit": "En espera: uso de {agent} cerca del límite",
+  "Waiting: usage near limit": "En espera: uso cerca del límite",
+  "Start anyway": "Empezar de todos modos",
+  "Slow down near usage limit": "Ir más despacio cerca del límite de uso",
+  "Over 75% of the agent's usage limit, run one thread at a time. Off: up to Threads at once.": "Por encima del 75 % del límite de uso del agente, un thread a la vez. Desactivado: hasta Threads a la vez.",
+  "Same session": "Misma sesión",
+  "{used} of {size} tokens": "{used} de {size} tokens",
+  "Context": "Contexto",
+  "{percent}% full": "{percent} % lleno",
+  "{agent} plan": "Plan de {agent}",
+  "Running one thread at a time: near the usage limit": "Un hilo a la vez: cerca del límite de uso",
+  "Rename thread": "Renombrar hilo",
+  "Thread name": "Nombre del hilo",
+  "R renames": "R cambia el nombre"
 }

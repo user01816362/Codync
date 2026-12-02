@@ -52,6 +52,12 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: python3 .github/scripts/cache-webrtc.py "$RUNNER_TEMP/swift-package-cache"
 
+      - name: Check iOS UI conventions
+        working-directory: apps/ios
+        run: |
+          command -v swiftlint >/dev/null || brew install swiftlint
+          swiftlint lint --strict --quiet
+
       - name: Install desktop dependencies
         working-directory: apps/desktop
         run: npm ci
@@ -60,6 +66,7 @@ jobs:
         working-directory: apps/desktop
         run: |
           npm run typecheck
+          npm run lint
           npm test
 
       - name: Check offline rich rendering in an isolated browser

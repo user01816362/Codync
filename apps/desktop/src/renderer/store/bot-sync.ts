@@ -1,5 +1,6 @@
 import { isChat, unseen, type AccessRequest, type CloudStatus, type Entry, type Hello, type PairingRequest } from '@shared/models'
 import { isOutsideLoadedWindow, snapshotFloors } from '@shared/mirror-window'
+import { clearsOnOpen } from '@shared/dot'
 import { HostClient, HostError, type HostEvent } from '../client/host-client'
 import { fetchWorkflow, fetchWorkflowRun, fetchWorkflowStep, listWorkflows, workflowRuns } from '../views/workflows/api'
 import { undoOnFailure } from '../lib/undo-on-failure'
@@ -8,7 +9,7 @@ import { Artifacts } from './artifacts'
 import type { CallCue } from '@shared/calls'
 import type { ReachStatus } from '@shared/models'
 import type { RelayAbsence } from '@shared/ipc'
-import { trNow } from '../lib/l10n.ts'
+import { trNow } from '../lib/tr-now.ts'
 
 const REFRESH_TIMEOUT = 20_000
 const DROP_GRACE = 5000
@@ -17,8 +18,8 @@ const ACTION_PATIENCE = 20_000
 const MISMATCH_RECHECK = 30_000
 /** The mismatch recheck while an update asked from here runs, so the notice leaves soon after. */
 const UPDATE_RECHECK = 5_000
-/** Raise when the app starts to need a field the rows it cached may lack. */
-const MIRROR_FORMAT = 3
+/** Raise when the app starts to need a field the rows it cached may lack (4: the work rows' `origin` and `dot`). */
+const MIRROR_FORMAT = 4
 
 export const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms))
 const same = (a: Connection, b: Connection) => a.kind === b.kind && JSON.stringify(a) === JSON.stringify(b)
@@ -192,16 +193,24 @@ export class BotSync extends BotMirror {
         if (this.isLoopback) {
           try {
             this.accessRequests = (await client.call<{ requests: AccessRequest[] }>('accessRequests')).requests
-          } catch {}
+          } catch (error) {
+            console.warn('Optional host state could not be refreshed', error)
+          }
           try {
             this.pairingRequests = (await client.call<{ requests: PairingRequest[] }>('pairingRequests')).requests
-          } catch {}
+          } catch (error) {
+            console.warn('Optional host state could not be refreshed', error)
+          }
           try {
             this.cloud = await client.call<CloudStatus>('cloudStatus')
-          } catch {}
+          } catch (error) {
+            console.warn('Optional host state could not be refreshed', error)
+          }
           try {
             this.reach = await client.call<ReachStatus>('reachStatus')
-          } catch {}
+          } catch (error) {
+            console.warn('Optional host state could not be refreshed', error)
+          }
           this.changed()
         }
         if (!alive()) return
@@ -292,7 +301,9 @@ export class BotSync extends BotMirror {
     try {
       this.reach = await client.call<ReachStatus>('reachStatus')
       this.changed()
-    } catch {}
+    } catch (error) {
+      console.warn('Remote access state could not be refreshed', error)
+    }
   }
 
   private apply(event: HostEvent) {
@@ -321,6 +332,8 @@ export class BotSync extends BotMirror {
         this.bump(event.bot.rev)
         this.onRosterChanged?.()
         if (unseen(event.bot) > 0) this.acknowledgeVisible(event.bot.id)
+        // A thread on screen whose row says something new (never amber: answering is what clears that).
+        for (const task of event.bot.work) if (task.thread && clearsOnOpen(task.dot)) this.acknowledgeVisible(task.thread)
         break
       case 'botDeleted':
         this.composerDrafts.removeBot(event.id)
@@ -353,6 +366,7 @@ export class BotSync extends BotMirror {
       case 'threadEntry':
         this.mergeThread(event.thread, [event.entry])
         this.bump(event.entry.rev)
+        this.acknowledgeVisible(event.thread, event.entry)
         break
       case 'usage':
         this.usage = event.usage
@@ -361,7 +375,8 @@ export class BotSync extends BotMirror {
         this.keepModels(event.backend, event.loginProfile, event.models)
         break
       case 'alert':
-        if (!this.isReading(event.alert.botId)) this.onAlert?.(event.alert)
+        // A thread's alert is no news while that thread is on screen; a chat's, while that chat is.
+        if (!this.isReading(event.alert.threadId ?? event.alert.botId)) this.onAlert?.(event.alert)
         break
       case 'artifact':
         this.artifacts.upsert(event.artifact)
@@ -678,7 +693,8 @@ export class BotSync extends BotMirror {
     })
   }
 
-  /** Views register while visible. Multiple windows may read the same conversation. */
+  /** Views register while visible, a chat by its bot's id and a thread by its thread's. Multiple windows may read the
+   * same conversation. */
   setReading(token: string, botId: string, active: boolean) {
     if (active) {
       this.readingViews.set(token, botId)
@@ -688,7 +704,7 @@ export class BotSync extends BotMirror {
     }
   }
 
-  /** A chat of `botId`'s is on screen in a focused window. */
+  /** A chat of `botId`'s (or the thread `botId`) is on screen in a focused window. */
   private isReading(botId: string) {
     return [...this.readingViews.values()].includes(botId)
   }
@@ -700,16 +716,28 @@ export class BotSync extends BotMirror {
   }
 
   markRead(botId: string) {
+    this.seeThread(botId)
     void (async () => {
       if (!this.live) await sleep(INITIAL_GRACE)
       const client = this.live
       if (!client) return
       try {
         await client.call('markRead', { botId })
-      } catch {
-        // The visible scope is acknowledged again when the link recovers.
+      } catch (error) {
+        console.warn('Read acknowledgement will retry after reconnect', error)
       }
     })()
+  }
+
+  /** The thread `thread` was seen: its row's white or coral dot goes before the host says so (amber stays until
+   * answered). Nothing for a chat's id. */
+  private seeThread(thread: string) {
+    for (const bot of this.bots.values()) {
+      if (!bot.work.some((t) => t.thread === thread && clearsOnOpen(t.dot))) continue
+      const work = bot.work.map((t) => (t.thread === thread && clearsOnOpen(t.dot) ? { ...t, dot: null } : t))
+      this.bots.set(bot.id, { ...bot, work })
+      this.changed()
+    }
   }
 
 }

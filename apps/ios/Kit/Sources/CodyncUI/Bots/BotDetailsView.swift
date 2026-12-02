@@ -2,7 +2,7 @@ import CodyncKit
 import SwiftUI
 
 /// The details sheet's pages, as on the desktop inspector.
-enum DetailsTab: Hashable {
+public enum DetailsTab: Hashable, Sendable {
     case details, computer, library, memory, settings
 }
 
@@ -35,6 +35,7 @@ struct BotDetailsView: View {
     @State var tab: DetailsTab
     @Environment(BotStore.self) private var model
     @Environment(\.dismissModal) private var dismiss
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var draft: BotDraft?
     @State private var saveError: String?
     /// Off once the page closes: a save that fails after that shows over the app instead.
@@ -150,7 +151,9 @@ struct BotDetailsView: View {
         switch tab {
         case .details:
             if let bot {
-                WorkTimeline(bot: bot, openCard: openCard, openThread: { thread = $0 }) {
+                WorkTimeline(bot: bot, openCard: openCard, openThread: { thread = $0 }, openSettings: {
+                    withAnimation(Motion.reduced(Motion.morph, reduceMotion)) { tab = .settings }
+                }) {
                     VStack(alignment: .leading, spacing: 28) {
                         VStack(alignment: .leading, spacing: 4) {
                             Text(L10n.tr("Reported context")).font(.subheadline.weight(.semibold))
@@ -163,9 +166,6 @@ struct BotDetailsView: View {
                         Button("Host storage") { storage = true }.buttonStyle(SecondaryButtonStyle())
                         if !bot.cwd.isEmpty {
                             Button("Browse workspace") { browsingWorkspace = true }.buttonStyle(SecondaryButtonStyle())
-                        }
-                        if let draft = Binding($draft) {
-                            BotSettingsForm(draft: draft, error: saveError, scrolls: false)
                         }
                         RoutinesView(botId: botId, initialId: routineId)
                     }

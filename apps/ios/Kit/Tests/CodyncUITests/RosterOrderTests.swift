@@ -70,30 +70,30 @@ private func rosterBot(_ id: String, pinned: Bool = false, lead: Bool = false, h
     func shown(_ folded: Set<String>) -> [String] {
         RosterSection.lines(roster, folded: folded) { $0 }.map { line in
             switch line {
-            case let .header(section): "\(section.folded ? "▸" : "▾") \(section.name) \(section.count) \(section.unread)"
+            case let .header(section): "\(section.folded ? "▸" : "▾") \(section.name) \(section.count) \(section.dot?.rawValue ?? "-")"
             case .label: "BOTS"
             case let .bot(item): item.id
             }
         }
     }
     // A pinned bot shows only on top; its section counts the rest.
-    #expect(shown([]) == ["p", "▾ home 1 0", "h", "▾ İş 1 0", "i", "▾ Work 2 5", "w1", "w2", "BOTS", "loose"])
-    #expect(shown(["Work"]) == ["p", "▾ home 1 0", "h", "▾ İş 1 0", "i", "▸ Work 2 5", "BOTS", "loose"])
-    // A pinned-only folder has no heading; loose chats still have Unassigned.
+    #expect(shown([]) == ["p", "▾ home 1 -", "h", "▾ İş 1 -", "i", "▾ Work 2 unread", "w1", "w2", "BOTS", "loose"])
+    #expect(shown(["Work"]) == ["p", "▾ home 1 -", "h", "▾ İş 1 -", "i", "▸ Work 2 unread", "BOTS", "loose"])
+    // A pinned-only folder has no heading; loose chats still have the Bots label.
     #expect(RosterSection.lines([roster[0], roster[2]], folded: []) { $0 }.count == 3)
     // The label needs a bot in no section too.
     #expect(RosterSection.lines([roster[1]], folded: []) { $0 }.count == 2)
 }
 
 @Test func aSectionWaitsOnTheUserWhileOneOfItsBotsDoes() throws {
-    // Issue #366: its folded badge takes the needs-you colour.
+    // Issue #366: its folded dot is amber over a bot's white one.
     var asking = try rosterBot("a", section: "Work", unread: 2)
-    asking.waiting = 1
-    let roster = try [asking, rosterBot("b", section: "Work"), rosterBot("c", section: "Home")]
-    let waiting = RosterSection.lines(roster, folded: []) { $0 }.compactMap { line -> String? in
-        if case let .header(section) = line { "\(section.name) \(section.waiting)" } else { nil }
+    asking.dot = .needsYou
+    let roster = try [asking, rosterBot("b", section: "Work", unread: 1), rosterBot("c", section: "Home")]
+    let dots = RosterSection.lines(roster, folded: []) { $0 }.compactMap { line -> String? in
+        if case let .header(section) = line { "\(section.name) \(section.dot?.rawValue ?? "-")" } else { nil }
     }
-    #expect(waiting == ["Home false", "Work true"])
+    #expect(dots == ["Home -", "Work needsYou"])
 }
 
 @MainActor @Test func theLeadSitsInItsSectionLikeAnyBot() throws {

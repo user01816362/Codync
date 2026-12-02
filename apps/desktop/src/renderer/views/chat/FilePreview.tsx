@@ -42,7 +42,7 @@ function TextFilePreview({ preview, close }: { preview: PreviewFile; close: () =
       delete saved[preferenceKey]
       saved[preferenceKey] = { source, wrap }
       localStorage.setItem('text-preview-preferences', JSON.stringify(Object.fromEntries(Object.entries(saved).slice(-100))))
-    } catch { /* Preview remains usable when local preferences are unavailable. */ }
+    } catch (error) { console.warn('Could not save file preview preferences', error) }
   }, [preferenceKey, source, wrap])
   useEffect(() => {
     let active = true
@@ -87,10 +87,10 @@ function TextFilePreview({ preview, close }: { preview: PreviewFile; close: () =
       <IconButton title="Retry" icon="arrow.clockwise" disabled={!result} onClick={() => setAttempt(value => value + 1)} />
     </HStack>
     <div className="file-preview-toolbar"><SearchField value={query} onChange={setQuery} prompt="Find in file" /></div>
-    {query.trim() && text !== null && <div className="sidechat-scroll" role="region" aria-label="Find results" style={{ maxHeight: 220 }}>
+    {query.trim() && text !== null && <div className="sidechat-scroll file-preview-results" role="region" aria-label="Find results">
       {(() => {
         const matches = text.split('\n').flatMap((line, index) => line.toLocaleLowerCase().includes(query.trim().toLocaleLowerCase()) ? [{ line, number: index + 1 }] : [])
-        return <><div role="status">{matches.length} matching lines{matches.length > 100 ? ' · showing first 100' : ''}</div>{matches.slice(0, 100).map(match => <pre key={match.number} style={{ whiteSpace: 'pre-wrap', overflowWrap: 'anywhere' }}>{match.number}: {match.line}</pre>)}</>
+        return <><div role="status">{matches.length} matching lines{matches.length > 100 ? ' · showing first 100' : ''}</div>{matches.slice(0, 100).map(match => <pre key={match.number} className="wrapped-text">{match.number}: {match.line}</pre>)}</>
       })()}
     </div>}
     {quoteError && <div role="alert">{quoteError}</div>}

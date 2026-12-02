@@ -2751,5 +2751,21 @@
   "As the bot is set to work.": "Comme le bot est configuré.",
   "The first rule that matches decides: a rule naming one sender or bot comes before the others.": "La première règle qui correspond décide : une règle qui nomme un expéditeur ou un bot passe avant les autres.",
   "Who may do what here": "Qui peut faire quoi ici",
-  "←/→ level · a add rule · x delete rule or revoke app · s routines and workflows · n new app · r renew · esc closes": "←/→ niveau · a ajouter une règle · x supprimer la règle ou révoquer l’app · s routines et workflows · n nouvelle app · r renouveler · esc ferme"
+  "←/→ level · a add rule · x delete rule or revoke app · s routines and workflows · n new app · r renew · esc closes": "←/→ niveau · a ajouter une règle · x supprimer la règle ou révoquer l’app · s routines et workflows · n nouvelle app · r renouveler · esc ferme",
+  "Needs-you count on app icon": "Demandes en attente sur l’icône de l’app",
+  "Unread": "Non lu",
+  "Waiting: {agent} usage near limit": "En attente : utilisation de {agent} proche de la limite",
+  "Waiting: usage near limit": "En attente : utilisation proche de la limite",
+  "Start anyway": "Démarrer quand même",
+  "Slow down near usage limit": "Ralentir près de la limite d'utilisation",
+  "Over 75% of the agent's usage limit, run one thread at a time. Off: up to Threads at once.": "Au-delà de 75 % de la limite d'utilisation de l'agent, un thread à la fois. Désactivé : jusqu'à Threads en même temps.",
+  "Same session": "Même session",
+  "{used} of {size} tokens": "{used} sur {size} jetons",
+  "Context": "Contexte",
+  "{percent}% full": "{percent} % rempli",
+  "{agent} plan": "Forfait {agent}",
+  "Running one thread at a time: near the usage limit": "Un fil à la fois : limite d’utilisation proche",
+  "Rename thread": "Renommer le fil",
+  "Thread name": "Nom du fil",
+  "R renames": "R renomme"
 }

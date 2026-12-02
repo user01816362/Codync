@@ -47,7 +47,7 @@ Order and folded sections stay on this device; the iPhone and other computers ke
 independent orders even when signed in to the same account. Filtering a computer out
 does not discard its position. One selected computer gets no heading. Inside each computer,
 the lead bot comes first, then pinned rows, then foldable section headers in device-local order, initially sorted by name (name,
-bot count, and the unread total while folded; folded state saved on this device), then rows in no
+bot count, and while folded the highest [notification dot](../design/notification-dots.md) of what's inside, no count; folded state saved on this device), then rows in no
 section (under a "Bots" label when there are sections). A row's right-click menu has Move to
 section (not the lead's), a section header's has Rename section and Remove section (both only for
 a host at 2.32.0 or newer); a move or rename the host refuses is put back. Bots stay among their
@@ -61,7 +61,7 @@ The TUI connects to one host at a time, so it keeps its single roster.
 
 ## Platform notes
 
-- **First-run computer access** uses a capsule with one permission per panel, the app icon above it, and directional transitions (disabled with Reduce Motion). GitHub Star is the optional final panel and shares its answer history with the invitation at the fifth prompt. macOS has three permission panels; Linux combines capture and input; Windows only shows control availability. Settings and the menu-bar setup keep their permission overview. iOS, Android and the terminal UI continue to show remote permission status and direct people to this desktop setup; they cannot request these desktop OS grants.
+- **First-run computer access** uses a capsule with one permission per panel, the app icon above it, and directional transitions (disabled with Reduce Motion). GitHub Star is the optional final panel and shares its answer history with the invitation at the fifth prompt. macOS has three permission panels; Linux combines capture and input; Windows only shows control availability. The page shown survives the app quitting and reopening (macOS's Quit & Reopen after a grant), moving past it once its permission is granted. Settings and the menu-bar setup keep their permission overview. iOS, Android and the terminal UI continue to show remote permission status and direct people to this desktop setup; they cannot request these desktop OS grants.
 
 - **Local host recovery** uses the Codync character: looking around and bobbing while starting,
   resting for setup, and a still sad expression, open eyes whose outer corners droop and no mouth, if the host is missing or
@@ -139,7 +139,7 @@ npm run icons                       # macOS: SF Symbol masks
 npm run dev                         # main checkout: Codync Dev, separate host on 19223
                                     # linked worktree: a sandbox beside it (docs/guides/dev-app.md)
 CODYNC_PORT=19333 CODYNC_HOME=/path/to/home npm run dev   # against a manually run host
-npm run typecheck && npm test
+npm run typecheck && npm run lint && npm test
 ```
 
 UI checks: `CODYNC_HEADLESS=1` keeps every window off the screen (what `npm run dev -- --cdp` sets:

@@ -37,8 +37,8 @@ export function MediaFilePreview({ preview, close }: { preview: Exclude<PreviewF
   return <div className="sidechat">
     <ModalHeader title={preview.file.name} onClose={close} trailing={<IconButton title="Retry" icon="arrow.clockwise" disabled={!url && !error} onClick={() => setAttempt(value => value + 1)} />} />
     {error ? <div className="sidechat-scroll" role="alert">{error} Use the file card to download it.</div> : !url ? <div className="sidechat-scroll" role="status">Loading preview…</div> : mime === 'application/pdf'
-      ? <iframe title={preview.file.name} src={url} referrerPolicy="no-referrer" style={{ width: '100%', flex: 1, border: 0, minHeight: 0 }} />
-      : mime?.startsWith('audio/') ? <audio controls preload="metadata" src={url} style={{ width: '100%' }} onError={() => setError('This audio format could not be played.')} />
-        : <video controls playsInline preload="metadata" src={url} style={{ width: '100%', minHeight: 0 }} onError={() => setError('This video format could not be played.')} />}
+      ? <iframe title={preview.file.name} src={url} referrerPolicy="no-referrer" className="preview-frame-fill" />
+      : mime?.startsWith('audio/') ? <audio controls preload="metadata" src={url} className="preview-audio" onError={() => setError('This audio format could not be played.')} />
+        : <video controls playsInline preload="metadata" src={url} className="preview-video" onError={() => setError('This video format could not be played.')} />}
   </div>
 }

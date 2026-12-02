@@ -98,6 +98,10 @@ and private remote routes still work without signing in. Schema 15 reconciles th
 cleared-chat migrations with upstream workflow tables by checking their actual layout,
 so an existing schema-10 installation receives the new tables without dropping chat data.
 
+The 2.56.0 sync adds agent recovery across host restarts, mid-thread agent and login-profile
+changes, thread context rings, unified notification dots, and controls for work waiting near
+a usage limit. It also fixes queued routine webhooks and registry connector tokens.
+
 Version 2.41.1 reconciles two independent schema-8 migrations: upstream's signed-out-device
 field and our cleared-chat tracking. Schema 9 checks for both additions, preserves
 existing paired devices and chat clear marks, and handles databases from either repository.

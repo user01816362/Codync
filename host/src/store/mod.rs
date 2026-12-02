@@ -17,6 +17,7 @@ mod storage_usage;
 mod workspaces;
 
 pub use archive::Archived;
+pub use bots::Badge;
 pub use devices::{Device, DeviceAccount, DeviceSource, Scope};
 pub use entries::INTERRUPTED;
 pub use model::{

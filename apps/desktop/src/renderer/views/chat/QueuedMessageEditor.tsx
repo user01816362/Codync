@@ -27,7 +27,7 @@ export function QueuedMessageEditor({ entry }: { entry: Entry }) {
   }
   return <VStack gap={16}>
     <ModalHeader title="Edit queued message" />
-    <VStack gap={12} style={{ padding: '0 20px 20px' }}>
+    <VStack gap={12} className="sheet-body-inset">
       <Text tone="secondary" size="caption">{tr("Changes apply only while the message is waiting. Files and reply context stay attached.")}</Text>
       <textarea className="field-box" aria-label={tr("Message")} rows={6} value={text} onChange={event => setText(event.target.value)} disabled={saving} />
       {error && <Text tone="danger" role="alert">{error}</Text>}

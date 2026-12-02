@@ -46,9 +46,9 @@ export function RichReportView({ report, submit }: { report: RichReport; submit:
     <Sheet open={sourceDetail !== null} onClose={() => setSourceDetail(null)} width={480}>
       {sourceDetail && <VStack gap={16}>
         <ModalHeader title={`Source ${sourceDetail.number}`} />
-        <VStack gap={12} style={{ padding: '0 20px 20px' }}>
+        <VStack gap={12} className="sheet-body-inset">
           <Text weight="semibold">{sourceDetail.title}</Text>
-          <Text size="footnote" className="selectable" style={{ overflowWrap: 'anywhere' }}>{sourceDetail.url}</Text>
+          <Text size="footnote" className="selectable breakable-text">{sourceDetail.url}</Text>
           <Text tone="secondary" size="caption">{tr("Supplied by the agent. Listing a source does not independently verify its claims.")}</Text>
           <Button onClick={() => window.codync.app.openExternal(sourceDetail.url)}>Open source</Button>
           <Button onClick={() => window.codync.app.copy(sourceDetail.url)}>Copy URL</Button>

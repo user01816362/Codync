@@ -22,6 +22,8 @@
   --danger-fill: #e02e2a;
   --on-danger: #ffffff;
   --warning: #f0a030;
+  /* A notification dot for what failed (docs/design/notification-dots.md): a coral beside the amber, not --danger. */
+  --dot-failed: #c4503e;
   --star: #b88700;
   --on-warning: #000000;
   --attention: #936000;
@@ -125,6 +127,7 @@
     --accent-dim: #333333;
     --danger: #ff6764;
     --danger-fill: #e02e2a;
+    --dot-failed: #e07a66;
     --code-background: #111111;
     --attention: #ecaf52;
     --added: #8fd18b;
@@ -373,3 +376,17 @@ textarea[dir="auto"] { text-align: start; unicode-bidi: plaintext; }
     backdrop-filter: none;
   }
 }
+
+/* File and structured-content surfaces reuse the app's sheet and text treatment. */
+.bare-fieldset { border: 0; margin: 0; padding: 0; min-width: 0; }
+.wrapped-text { white-space: pre-wrap; overflow-wrap: anywhere; }
+.preserved-text { white-space: pre-wrap; }
+.breakable-text { overflow-wrap: anywhere; }
+.sheet-body-inset { padding: 0 20px 20px; }
+.browser-path-row { padding: 0 20px 12px; }
+.browser-hidden-row { padding: 0 20px; }
+.preview-frame-fill { width: 100%; flex: 1; min-height: 0; border: 0; }
+.preview-audio { width: 100%; }
+.preview-video { width: 100%; min-height: 0; }
+.context-usage-button { align-self: flex-end; }
+.file-preview-results { max-height: 220px; }

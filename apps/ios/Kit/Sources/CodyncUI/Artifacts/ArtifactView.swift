@@ -65,7 +65,9 @@ struct ArtifactView: View {
         .background(Palette.background)
         .onAppear { model.loadArtifact(target.id, botId: botId) }
         .onChange(of: model.artifacts.newest(target.id)) { model.loadArtifact(target.id, botId: botId) }
-        .codyncSheet(item: $renaming) { ArtifactRenameSheet(artifact: $0) }
+        .codyncSheet(item: $renaming) { artifact in
+            RenameSheet("Rename artifact", prompt: "Artifact title", name: artifact.title) { try await model.renameArtifact(artifact, title: $0) }
+        }
         .artifactShareSheet($sharing)
         .codyncDialog("Couldn't open the artifact",
                       isPresented: Binding(get: { shareError != nil }, set: { if !$0 { shareError = nil } }),

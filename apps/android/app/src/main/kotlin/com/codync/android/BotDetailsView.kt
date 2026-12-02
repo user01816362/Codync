@@ -38,7 +38,7 @@ import java.io.IOException
 import kotlinx.coroutines.delay
 
 /** The details sheet's pages, as on the desktop inspector (iOS `BotDetailsView.Tab`). */
-internal enum class DetailsTab(val title: String) {
+enum class DetailsTab(val title: String) {
     Details("Details"), Computer("Computer"), Library("Library"), Memory("Memory"), Settings("Settings")
 }
 
@@ -106,7 +106,7 @@ private sealed interface DetailsPage {
                         Box(Modifier.fillMaxWidth().padding(top = 20.dp)) {
                             when (tab) {
                                 DetailsTab.Details -> Column(verticalArrangement = Arrangement.spacedBy(28.dp)) {
-                                    WorkTimeline(bot, state, store, routineId, openCard) { thread = it.id }
+                                    WorkTimeline(bot, state, store, routineId, openCard, openSettings = { tab = DetailsTab.Settings }) { thread = it.id }
                                     Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                                         Text(tr("Reported context"), style = Type.subheadline, color = Palette.text)
                                         Text(bot.contextUsage?.let { "${it.used} / ${it.size}" } ?: tr("Not reported by this agent"), style = Type.subheadline, color = Palette.secondary)

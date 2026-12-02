@@ -349,6 +349,9 @@ export class HostController extends EventEmitter<{ change: []; setupFailed: [sta
       const bin = this.binary
       if (devPort !== null || !bin) return
       if (serviceRuns(bin)) await this.removeOwnedService(bin)
+      // Restart/update adopts shimmed agents; an explicit Quit with background work off ends them.
+      const stopped = await run(bin, ['stop-kept-agents'])
+      if (stopped.status !== 0) throw new Error(stopped.output || 'The background agents could not be stopped.')
       prefs.set('hostRestartAfterAppUpdate', false)
       this.setLocal(null)
       this.setState({ kind: 'notInstalled' })

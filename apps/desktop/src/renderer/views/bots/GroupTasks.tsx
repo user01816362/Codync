@@ -50,11 +50,11 @@ export function GroupTasks({ group }: { group: Bot }) {
       {loaded && items.length === 0 && <Text tone="secondary">{tr("No tasks yet.")}</Text>}
       {items.map(entry => { const task = entry.data.groupTask; const stopped = ['draft', 'paused', 'failed', 'interrupted'].includes(task.status); return <VStack key={entry.id} gap={8}>
         <Text weight="semibold">{task.title}</Text><Text size="caption" tone="secondary">{store.bots.get(task.owner)?.name ?? 'Unavailable owner'} · {task.status}</Text>
-        <Text style={{ whiteSpace: 'pre-wrap' }}>{task.text}</Text>
+        <Text className="preserved-text">{task.text}</Text>
         <HStack gap={8}>{stopped && <Button disabled={busy} onClick={() => void run('updateGroupTask', { taskId: entry.id, revision: entry.rev, action: task.status === 'draft' ? 'start' : 'resume' })}>{task.status === 'draft' ? 'Start task' : 'Resume task'}</Button>}
           {['queued', 'running'].includes(task.status) && <Button disabled={busy} onClick={() => void run('updateGroupTask', { taskId: entry.id, revision: entry.rev, action: 'pause' })}>Pause task</Button>}</HStack>
         {stopped && <Field label="Reassign owner"><ChoicePicker selection={task.owner} options={group.members.map(id => ({ id, label: store.bots.get(id)?.name ?? 'Unavailable member' }))} onChange={owner => { if (!busy) void run('updateGroupTask', { taskId: entry.id, revision: entry.rev, action: 'reassign', owner }) }} /></Field>}
-        <details><summary>Task history</summary>{task.history.map((event, index) => <div key={index}><Text size="caption" tone="secondary">{new Date(event.at).toLocaleString()} · {event.status} · {store.bots.get(event.owner)?.name ?? event.owner}</Text><Text as="div" style={{ whiteSpace: 'pre-wrap' }}>{event.detail}</Text></div>)}</details>
+        <details><summary>Task history</summary>{task.history.map((event, index) => <div key={index}><Text size="caption" tone="secondary">{new Date(event.at).toLocaleString()} · {event.status} · {store.bots.get(event.owner)?.name ?? event.owner}</Text><Text as="div" className="preserved-text">{event.detail}</Text></div>)}</details>
       </VStack> })}
     </VStack></div></div>
 }

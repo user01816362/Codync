@@ -59,6 +59,7 @@ pub trait LockExt<T> {
 }
 
 impl<T> LockExt<T> for Mutex<T> {
+    #[expect(clippy::disallowed_methods, reason = "the one place that locks a std mutex directly")]
     fn locked(&self) -> MutexGuard<'_, T> {
         self.lock().unwrap_or_else(PoisonError::into_inner)
     }
@@ -146,6 +147,9 @@ enum Sub {
     Uninstall,
     /// Stop the background service, keeping its configuration and all data.
     Stop,
+    /// Stop agents left to shims after the app-owned host has exited.
+    #[command(hide = true)]
+    StopKeptAgents,
     /// Update a standalone host, or inspect/configure its automatic updates.
     Update {
         #[arg(long, conflicts_with_all = ["status", "worker"])]
@@ -223,6 +227,9 @@ enum Sub {
     /// One workflow script, outside the host process. The host spawns this itself.
     #[command(hide = true)]
     WorkflowScript,
+    /// Hold one agent's stdio so it outlives a host restart (`agent::shim`). The host spawns this itself.
+    #[command(hide = true, name = "agent-shim")]
+    AgentShim { socket: std::path::PathBuf },
     /// Built-in MCP servers that bots are started with (stdio).
     #[command(hide = true)]
     Mcp {
@@ -480,8 +487,14 @@ async fn main() -> Result<()> {
             println!("Codync host stopped.");
             Ok(())
         }
+        Sub::StopKeptAgents => {
+            agent::shim::stop_all().await;
+            Ok(())
+        }
         Sub::Uninstall => {
             service::uninstall();
+            // The service stopped leaves a running turn to its agent's shim: nothing comes back for it.
+            agent::shim::stop_all().await;
             if environment::Environment::current() == environment::Environment::Main
                 && let Some(home) = dirs::home_dir()
                 && let Err(e) = service::restore_statusline(&home.join(".claude/settings.json"))
@@ -536,6 +549,7 @@ async fn main() -> Result<()> {
         Sub::Mcp { server: McpServer::Local { connector, port } } => mcp::serve_local(connector, port).await,
         Sub::Mcp { server: McpServer::Remote { connector, port } } => mcp::serve_remote(connector, port).await,
         Sub::Tui { url, token, port } => tui::run(url, port, token).await,
+        Sub::AgentShim { socket } => codync_agent::shim::serve(socket).await,
     }
 }
 
@@ -583,6 +597,9 @@ async fn serve(bind: Option<std::net::IpAddr>, port: u16) -> Result<()> {
     git::installed();
     let hub = hub::Hub::new(store, host_id, identity, token, port);
     reach::init(&hub.store);
+    agent::shim::enable(&hub);
+    // Before any actor starts, as each takes its own.
+    hub.adoptions.restore(&hub).await;
     hub.start()?;
     if let Err(error) = reach::start(hub.clone()).await {
         tracing::warn!(%error, "couldn't start the Cloudflare Tunnel listener");

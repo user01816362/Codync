@@ -195,6 +195,7 @@ private suspend fun AppStore.consumeEvents(active: EncryptedChannel, cursor: Lon
                 mutableState.update { it.copy(collaborationUpdates = it.collaborationUpdates - cleared.botId, chatClearGenerations = it.chatClearGenerations +
                     (cleared.botId to ((it.chatClearGenerations[cleared.botId] ?: 0) + 1))) }
             }
+            forgetSeenThreads(batch)
             refresh()
             receiveArtifacts(batch)
             receiveNetwork(batch)
@@ -206,7 +207,7 @@ private suspend fun AppStore.consumeEvents(active: EncryptedChannel, cursor: Lon
             batch.filterIsInstance<MirrorEvent.ThreadKeepDays>().lastOrNull()?.let { heardThreadKeepDays(it.days) }
             receiveWorkflows(batch)
             hearCalls(batch)
-            acknowledgeVisible(readAfter(batch, state.value.readingChats))
+            acknowledgeVisible(readAfter(batch, reading))
             readChats(batch, NotificationDisplay.alertKinds(application, local.referenceId, id)).forEach { NotificationDisplay.cancelAlert(application, local.referenceId, id, it) }
             if (resync) throw Resync()
         }

@@ -39,13 +39,13 @@ export function WorkspaceBrowser({ botId, open }: { botId: string; open: (botId:
   }, [store.client, botId, path, hidden, attempt])
   return <div className="sidechat">
     <ModalHeader title="Workspace files" subtitle={store.bots.get(botId)?.name} />
-    <HStack gap={8} style={{ padding: '0 20px 12px' }}>
+    <HStack gap={8} className="browser-path-row">
       <IconButton title="Workspace root" icon="house" disabled={path === '.'} onClick={() => setPath('.')} />
       <IconButton title="Parent folder" icon="arrow.up" disabled={!directory?.parent} onClick={() => { if (directory?.parent) setPath(directory.parent) }} />
-      <Text size="caption" grow style={{ overflowWrap: 'anywhere' }}>{directory?.path || path}</Text>
+      <Text size="caption" grow className="breakable-text">{directory?.path || path}</Text>
       <IconButton title="Retry" icon="arrow.clockwise" disabled={!directory && !error} onClick={() => setAttempt(value => value + 1)} />
     </HStack>
-    <HStack style={{ padding: '0 20px' }}><Text size="caption" grow>{tr("Hidden files")}</Text><Switch label="Hidden files" on={hidden} onChange={setHidden} /></HStack>
+    <HStack className="browser-hidden-row"><Text size="caption" grow>{tr("Hidden files")}</Text><Switch label="Hidden files" on={hidden} onChange={setHidden} /></HStack>
     <div className="sidechat-scroll">
       {error ? <Text role="alert" tone="danger">{error}</Text> : !directory ? <Spinner /> : <VStack gap={6}>
         {directory.entries.length === 0 && <Text tone="secondary">{tr("This folder is empty.")}</Text>}

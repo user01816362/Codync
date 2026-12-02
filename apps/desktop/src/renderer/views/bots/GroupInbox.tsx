@@ -64,7 +64,7 @@ export function GroupInbox({ group }: { group: Bot }) {
         <Switch on={policy.autoApprove} disabled={!items || busy !== null || !group.members.length} label="Automatically approve incoming mail" onChange={autoApprove => void savePolicy({ autoApprove, handler: group.members.includes(policy.handler) ? policy.handler : group.members[0] ?? '' })} />
         <Text size="caption" tone="secondary">{tr("New requests go directly to the selected bot. Existing pending requests still need approval. If the handler leaves, incoming requests wait for approval.")}</Text>
         <Field label="Automatic mail handler">
-          <fieldset disabled={!items || busy !== null} style={{ border: 0, margin: 0, padding: 0, minWidth: 0 }}>
+          <fieldset disabled={!items || busy !== null} className="bare-fieldset">
             <ChoicePicker selection={policy.handler} options={group.members.map(id => ({ id, label: store.bots.get(id)?.name ?? 'Unavailable member' }))} onChange={handler => void savePolicy({ ...policy, handler })} />
           </fieldset>
         </Field>
@@ -73,11 +73,11 @@ export function GroupInbox({ group }: { group: Bot }) {
         {items?.map(item => <VStack key={item.id} gap={8}>
           <Text weight="semibold">{item.mail.subject}</Text>
           <Text size="caption" tone="secondary">From {item.from} · {new Date(item.createdAt).toLocaleString()}</Text>
-          <Text as="div" style={{ whiteSpace: 'pre-wrap', overflowWrap: 'anywhere' }}>{item.mail.text}</Text>
+          <Text as="div" className="wrapped-text">{item.mail.text}</Text>
           <Text size="caption" tone="secondary">{item.replied ? 'Replied' : item.delivered ? 'Delivered to handler' : item.mail.status === 'approved' ? 'Approved · delivery pending' : item.mail.status === 'rejected' ? 'Rejected' : 'Awaiting your approval'}</Text>
           {item.mail.status === 'pending' ? <>
             <Field label="Handler">
-              <fieldset disabled={busy !== null} style={{ border: 0, margin: 0, padding: 0, minWidth: 0 }}>
+              <fieldset disabled={busy !== null} className="bare-fieldset">
                 <ChoicePicker selection={handlerFor(item.id)} options={group.members.map(id => ({ id, label: store.bots.get(id)?.name ?? 'Unavailable member' }))} onChange={id => { if (busy === null) setHandlers(value => ({ ...value, [item.id]: id })) }} />
               </fieldset>
             </Field>
