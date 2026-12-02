@@ -148,11 +148,14 @@ jobs:
           }
           JS
 
-      - name: Build the iOS package
-        working-directory: apps/ios/Kit
-        run: >-
-          xcodebuild -scheme CodyncUI -destination 'generic/platform=iOS'
-          -derivedDataPath build/dd -packageCachePath "$RUNNER_TEMP/swift-package-cache" CODE_SIGNING_ALLOWED=NO build
+      - name: Build the full iOS app in Release
+        run: |
+          command -v xcodegen >/dev/null || brew install xcodegen
+          xcodegen generate --spec apps/project.yml
+          xcodebuild -project apps/Codync.xcodeproj -scheme iOS -configuration Release \
+            -sdk iphoneos -destination 'generic/platform=iOS' \
+            -derivedDataPath apps/build/dd -packageCachePath "$RUNNER_TEMP/swift-package-cache" \
+            CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY="" DEVELOPMENT_TEAM="" build
 
       - name: Add macOS targets
         working-directory: host

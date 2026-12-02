@@ -6,6 +6,12 @@ any left). tools/asc-submit.py reads the released version's section;
 a version without one gets a generic "Bug fixes and improvements" line. Delete old sections.
 -->
 
+## 2.56.1
+### zh-Hant
+- 修正 iPhone 發行版的建置問題，保留刪除舊 thread 的設定功能。
+### en-US
+- Fixes the iPhone release build while preserving the old-thread cleanup setting.
+
 ## 2.56.0
 ### zh-Hant
 - Thread 右上角改成和 Claude app 一樣的一組按鈕：thread 失敗或停止時有「再試一次」；中間的小圓環顯示這個對話的上下文已用了幾 %（agent 有回報時才出現，80% 起變成琥珀色），點一下可看用了多少 tokens、這個 agent 帳號的方案用量，以及電腦是否因接近用量上限而一次只跑一個 thread；「…」選單裡有「重新命名」、「詳情」、停止、複製標題或資料夾路徑和移除。

@@ -375,7 +375,7 @@ private struct ThreadKeepRow: View {
         let days = store.hello?.threadKeepDays ?? 0
         VStack(alignment: .leading, spacing: 4) {
             ValueRow("Delete old threads") {
-                ChoicePicker(selection: Binding(get: { days }, set: store.setThreadKeepDays),
+                ChoicePicker(selection: Binding(get: { days }, set: { value in store.setThreadKeepDays(value) }),
                              options: ThreadKeep.choices(with: days).map { ($0, ThreadKeep.label($0)) })
             }
             Text(L10n.tr("Counts from when a thread last finished. Its chat and its own folder are deleted with it."))
