@@ -19,10 +19,7 @@ pub(super) fn kofi(buf: &mut Buffer, area: Rect, sheet: &KofiSheet) {
     let pad = [Span::raw(" ")];
     let mut lines = md::wrap(&[Span::styled(text.into_owned(), t.secondary)], width, &pad, &pad);
     lines.push(Line::default());
-    lines.push(Line::from(vec![
-        Span::raw(" "),
-        Span::styled(KOFI_URL, t.text.add_modifier(Modifier::UNDERLINED)),
-    ]));
+    lines.push(Line::from(vec![Span::raw(" "), Span::styled(KOFI_URL, t.text.add_modifier(Modifier::UNDERLINED))]));
     let r = centered(area, most.width, u(lines.len() + 4).min(most.height));
     scroll_sheet(buf, r, &tr("Support Codync"), &lines, &sheet.scroll);
 }
