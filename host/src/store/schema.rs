@@ -434,7 +434,13 @@ mod tests {
                  CREATE TABLE entries(data TEXT NOT NULL);
                  CREATE TABLE bots(config TEXT NOT NULL);
                  CREATE TABLE devices(key TEXT PRIMARY KEY);
-                 INSERT INTO devices VALUES('paired-phone');",
+                 INSERT INTO devices VALUES('paired-phone');
+                 CREATE TABLE thread_archive(
+                    bot TEXT NOT NULL, task TEXT NOT NULL, thread TEXT, ended_at INTEGER NOT NULL, data TEXT NOT NULL,
+                    PRIMARY KEY(bot, task));
+                 CREATE TABLE parked_threads(
+                    id TEXT PRIMARY KEY, bot TEXT NOT NULL, config TEXT NOT NULL, session_id TEXT,
+                    read_rev INTEGER NOT NULL DEFAULT 0);",
             )
             .unwrap();
             if fork {

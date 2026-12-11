@@ -6,7 +6,6 @@ use std::collections::{HashMap, HashSet};
 use std::sync::Mutex;
 
 const MAX_PENDING_MESSAGES: usize = 64;
-const MAX_PENDING_MESSAGES_PER_SENDER: usize = 16;
 
 /// A request refused because its sender has as many waiting to start as its `limits.waitingRequests` allows (the
 /// `bot_message_queue_full` event). Only requests that wait to start count: a recipient taking one gives its place
@@ -77,9 +76,6 @@ impl Requests {
         let count = state.messages_by_sender.entry(from.to_owned()).or_default();
         if let Some(cap) = cap.filter(|cap| *count >= *cap) {
             return Err(Full(cap).into());
-        }
-        if *count >= MAX_PENDING_MESSAGES_PER_SENDER {
-            bail!("too many pending bot messages from this bot (limit {MAX_PENDING_MESSAGES_PER_SENDER})");
         }
         *count += 1;
         state.messages += 1;
@@ -271,11 +267,12 @@ mod tests {
     #[test]
     fn global_capacity_still_bounds_messages_from_multiple_senders() {
         let requests = Requests::default();
-        for bot in ["a", "b", "c", "d"] {
+        for bot in ["a", "b"] {
             requests.start_turn(bot, Turn::Chat(0));
-            for _ in 0..MAX_PENDING_MESSAGES_PER_SENDER {
-                requests.reserve_message(bot, None).unwrap();
-            }
+        }
+        for i in 0..MAX_PENDING_MESSAGES {
+            let bot = if i % 2 == 0 { "a" } else { "b" };
+            requests.reserve_message(bot, None).unwrap();
         }
         assert_eq!(requests.0.locked().messages, MAX_PENDING_MESSAGES);
         requests.start_turn("e", Turn::Chat(0));

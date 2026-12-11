@@ -487,6 +487,11 @@ async fn send(batch: &[Value]) -> bool {
 pub(crate) mod tests {
     use super::*;
 
+    /// Enables event capture in a fixture; production analytics remain disabled by default in this fork.
+    pub(crate) fn enable(hub: &Hub) {
+        *hub.analytics.enabled.locked() = true;
+    }
+
     /// The events `report` queued on a throwaway host.
     pub(crate) fn queued(report: impl FnOnce(&Hub)) -> Vec<Value> {
         let dir = std::env::temp_dir().join(format!("codync-analytics-event-{}", uuid::Uuid::new_v4()));
@@ -495,7 +500,7 @@ pub(crate) mod tests {
         let identity = crate::remote::identity::Identity::load_or_create(&dir).unwrap();
         let hub = Hub::new(store, "h".into(), identity, "t".into(), 0);
         // Event-shape tests opt in locally; production always leaves this false in this fork.
-        *hub.analytics.enabled.locked() = true;
+        enable(&hub);
         report(&hub);
         let sent = drained(&hub);
         std::fs::remove_dir_all(&dir).unwrap();

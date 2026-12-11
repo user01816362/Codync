@@ -82,6 +82,11 @@ pub fn parse(title: &str, dotted: bool) -> Option<(&str, &str)> {
     if let Some(rest) = t.strip_prefix("mcp__") {
         return named(rest.split_once("__")?);
     }
+    if let Some(rest) = t.strip_prefix("mcp.")
+        && let Some((server, tool)) = rest.split_once('.')
+    {
+        return named((server, tool));
+    }
     if let Some((head, tool)) = t.split_once(": ")
         && let Some(server) = head.strip_suffix(tool).and_then(|s| s.strip_suffix('-'))
     {
@@ -331,6 +336,7 @@ mod tests {
     fn every_way_an_agent_names_a_tool() {
         assert_eq!(parse("mcp__chat__add_task", false), Some(("chat", "add_task")));
         assert_eq!(parse("mcp__codync_chat__add_task", false), Some(("codync_chat", "add_task")));
+        assert_eq!(parse("mcp.chat.send_report", true), Some(("chat", "send_report")));
         assert_eq!(parse("chat-add_task: add_task", false), Some(("chat", "add_task")));
         assert_eq!(parse("chat.add_task", true), Some(("chat", "add_task")));
         assert_eq!(parse("chat.add_task", false), None, "a dotted title is a file unless the call has no kind");
