@@ -14,7 +14,7 @@ permissions:
 
 concurrency:
   group: fork-build-${{ github.ref }}
-  cancel-in-progress: true
+  cancel-in-progress: false
 
 jobs:
   # One macOS job on purpose: the Xcode 27 runner is Apple Silicon only, and the app
