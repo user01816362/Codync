@@ -152,10 +152,4 @@ public enum ListLayout {
             withAnimation(Motion.reduced(Motion.layout, reduceMotion)) { value.wrappedValue = on }
         })
     }
-                               reduceMotion: Bool) -> Binding<Bool> {
-        Binding(get: { value.wrappedValue }, set: { on in
-
-            withAnimation(Motion.reduced(Motion.layout, reduceMotion)) { value.wrappedValue = on }
-        })
-    }
 }
