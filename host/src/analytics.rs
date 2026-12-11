@@ -29,9 +29,9 @@ pub use dream::{
 };
 pub use event::Event;
 pub use lifecycle::{
-    DiscoveryStage, KV_STARTED, PairedAccount, PathStage, SleepOutcome, Via, cloud_sleep_asked, device_paired,
-    discovery_failed, handshake_failed, host_started, join_from_phone_answered, login_path_checked, phone_connected,
-    push_trimmed, remote_screen_finished,
+    DiscoveryStage, KV_STARTED, KeeperState, PairedAccount, PathStage, SleepOutcome, Via, cloud_keeper_checked,
+    cloud_sleep_asked, device_paired, discovery_failed, handshake_failed, host_started, join_from_phone_answered,
+    login_path_checked, phone_connected, push_trimmed, remote_screen_finished,
 };
 pub use link_failure::LinkFailure;
 pub use observe::{answered, failed, observe_call};
@@ -495,7 +495,6 @@ pub(crate) mod tests {
         let identity = crate::remote::identity::Identity::load_or_create(&dir).unwrap();
         let hub = Hub::new(store, "h".into(), identity, "t".into(), 0);
         // Event-shape tests opt in locally; production always leaves this false in this fork.
-        use crate::LockExt as _;
         *hub.analytics.enabled.locked() = true;
         report(&hub);
         let sent = drained(&hub);
@@ -505,7 +504,6 @@ pub(crate) mod tests {
 
     /// The events `hub` queued so far; once per hub (the queue is taken).
     pub(crate) fn drained(hub: &Hub) -> Vec<Value> {
-        use crate::LockExt as _;
         let mut rx = hub.analytics.rx.locked().take().unwrap();
         let mut sent = Vec::new();
         while let Ok(Msg::Event(event)) = rx.try_recv() {

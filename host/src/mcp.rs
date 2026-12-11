@@ -406,7 +406,7 @@ async fn send(port: u16, token: &str, server: Server, params: &Value, mut body: 
         }
         Server::Chat => ("chatCall", Duration::from_secs(if params["name"] == "send_file" { 70 } else { 30 })),
         Server::Team => ("teamCall", Duration::from_secs(30)),
-        Server::Groups => ("manageGroupsCall", crate::chat::manage::APPROVAL_TIMEOUT + Duration::from_secs(30)),
+        Server::Groups => ("manageGroupsCall", crate::chat::own_action::APPROVAL_TIMEOUT + Duration::from_secs(30)),
         Server::Manage => ("manageCall", crate::chat::own_action::APPROVAL_TIMEOUT + Duration::from_secs(30)),
         Server::Memory => ("memoryCall", Duration::from_mins(2)),
         Server::Composio => ("composioCall", Duration::from_mins(2)),

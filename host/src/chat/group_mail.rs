@@ -252,7 +252,7 @@ mod tests {
         }
         let identity = Identity {
             sign: ed25519_dalek::SigningKey::from_bytes(&[1; 32]),
-            box_secret: x25519_dalek::StaticSecret::from([2; 32]),
+            box_secret: crate::remote::crypto::KemSecret::from_seed([2; 32]),
         };
         Hub::new(store, "host".into(), identity, "token".into(), 0)
     }

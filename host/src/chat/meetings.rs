@@ -519,7 +519,7 @@ mod tests {
         }
         let identity = Identity {
             sign: ed25519_dalek::SigningKey::from_bytes(&[1; 32]),
-            box_secret: x25519_dalek::StaticSecret::from([2; 32]),
+            box_secret: crate::remote::crypto::KemSecret::from_seed([2; 32]),
         };
         let hub = Hub::new(store, "host".into(), identity, "token".into(), 0);
         hub.add_entry_once("meeting:room", &Lane::main("room"), EntryKind::Notice, 0, &json!({"text":"Decision room","meeting":{"kind":"decision","status":"paused","agenda":"Launch?","chair":"a","delegates":[{"botId":"a","groupId":"dept","name":"Alpha","department":"Development"},{"botId":"b","groupId":"dept","name":"Beta","department":"Development"}],"proposal":"","proposalRevision":0,"positions":{},"spent":0,"limit":10,"remainingMs":600_000,"startedAt":null}})).expect("room");

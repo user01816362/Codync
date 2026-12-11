@@ -189,7 +189,7 @@ impl Actor {
         let result = (|| {
             if completed.epoch != self.files.epoch
                 || completed.cancelled.load(Ordering::Acquire)
-                || completed.reply.as_ref().is_some_and(|reply| reply.is_closed())
+                || completed.reply.as_ref().is_some_and(oneshot::Sender::is_closed)
             {
                 return Err(Refused::error("cancelled", "file sharing cancelled"));
             }

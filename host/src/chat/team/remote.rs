@@ -341,7 +341,8 @@ async fn send(hub: &Arc<Hub>, node: &Node, source: &BotConfig, to: &Target, lett
     let peer = peer_name(hub, &to.network, &letter.to);
     expire(hub);
     let collaboration = letter.meta.as_ref().and_then(|meta| meta["collaborationId"].as_str()).map(str::to_owned);
-    let (entry, heading) = open_request(hub, source, &id, &address, &peer, &letter.body, None, collaboration)?;
+    let (entry, heading) =
+        open_request(hub, source, &id, &address, &peer, &letter.body, OpenOptions { session: None, collaboration })?;
     hub.waiting.wait_until(&id, wait_until(hub, to));
     let said = match node.send(letter).await {
         Ok(Sent::Delivered) => {
@@ -366,6 +367,11 @@ async fn send(hub: &Arc<Hub>, node: &Node, source: &BotConfig, to: &Target, lett
 
 /// Opens `source`'s request `id` to `peer` (at `address`): its exchange notice, and the waiter its
 /// answer ends. Returns the notice and its heading.
+struct OpenOptions<'a> {
+    session: Option<(&'a Session, u8, String)>,
+    collaboration: Option<String>,
+}
+
 fn open_request(
     hub: &Hub,
     source: &BotConfig,
@@ -373,9 +379,9 @@ fn open_request(
     address: &str,
     peer: &str,
     body: &str,
-    session: Option<(&Session, u8, String)>,
-    collaboration: Option<String>,
+    options: OpenOptions<'_>,
 ) -> Result<(String, String)> {
+    let OpenOptions { session, collaboration } = options;
     let heading = format!("Messaged {peer}: {body}");
     let exchange = Exchange {
         request: id,
@@ -434,8 +440,9 @@ pub(super) fn to_local_session(
     let session = Some((to, hops, from.clone()));
     // Either failure is the store refusing a write: one category, `ask_failed`.
     let failed = || crate::analytics::network_session(hub, crate::analytics::SessionAction::AskFailed, to.kind);
-    let (entry, heading) = open_request(hub, source, &id, &to.address, &to.address, message, session, collaboration)
-        .inspect_err(|_| failed())?;
+    let (entry, heading) =
+        open_request(hub, source, &id, &to.address, &to.address, message, OpenOptions { session, collaboration })
+            .inspect_err(|_| failed())?;
     if let Err(error) = super::mailbox::post(hub, to, Mail::new(Some(&id), &from, message, None)) {
         failed();
         return Err(fail_request(hub, &id, &entry, error));

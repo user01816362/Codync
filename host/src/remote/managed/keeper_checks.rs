@@ -37,6 +37,12 @@ pub async fn on_start(hub: Arc<Hub>) {
             None
         }
     };
+    let state = match keeper.as_ref() {
+        Some(status) if status.unlocked => crate::analytics::KeeperState::Unlocked,
+        Some(_) => crate::analytics::KeeperState::Locked,
+        None => crate::analytics::KeeperState::Missing,
+    };
+    crate::analytics::cloud_keeper_checked(&hub, state, sudo);
     if let Some(status) = &keeper {
         follow_host(&hub, &status.version).await;
     }

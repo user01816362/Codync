@@ -428,6 +428,7 @@ abcdefgh
         assert!(s.iter().any(|s| s.content == "report"));
     }
 
+    #[test]
     fn truncates_by_width() {
         assert_eq!(truncate("abcdef", 4), "abc…");
         assert_eq!(truncate("你好世界", 5), "你好…");

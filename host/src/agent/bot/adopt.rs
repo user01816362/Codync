@@ -96,7 +96,7 @@ impl Actor {
     }
 
     /// The turn as the last host left it, for what the agent says next to land on it.
-    fn restore_turn(&mut self, lane: &Lane, kept: &Kept, (prompt, turn): (i64, i64), marked: &Inflight) {
+    fn restore_turn(&mut self, lane: &Lane, kept: &Kept, (_prompt, turn): (i64, i64), marked: &Inflight) {
         self.begin_task_source();
         if let Some(chain) = marked.follow_up {
             // Still the follow-up's turn, as `resume_interrupted` keeps it.

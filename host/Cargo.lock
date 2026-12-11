@@ -971,7 +971,6 @@ dependencies = [
  "windows-registry",
  "windows-sys 0.61.2",
  "x-wing",
- "x25519-dalek",
  "zeroize",
  "zip",
 ]

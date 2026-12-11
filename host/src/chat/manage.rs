@@ -20,7 +20,6 @@ use tokio::time::Instant;
 mod writes;
 pub use writes::Writes;
 
-const MAX_ROUTINES: usize = 20;
 /// Most bots created by bots at once: each manages the team too, so a manager (or a routine it wrote) can't multiply
 /// them without end.
 pub(crate) const MAX_CREATED: usize = 20;
