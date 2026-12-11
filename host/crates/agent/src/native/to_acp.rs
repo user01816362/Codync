@@ -13,7 +13,13 @@ pub fn update(event: &Event) -> Option<Value> {
         Event::UserText { text } => chunk("user_message_chunk", text),
         Event::ToolStarted(call) => tool_call("tool_call", call),
         Event::ToolUpdated(call) => tool_call("tool_call_update", call),
-        Event::Plan { entries } => json!({"sessionUpdate": "plan", "entries": entries}),
+        Event::Plan { entries, research } => {
+            let mut update = json!({"sessionUpdate": "plan", "entries": entries});
+            if *research {
+                update["research"] = true.into();
+            }
+            update
+        }
         Event::Usage(usage) => usage_update(usage),
         Event::Compaction(c) => compaction(c),
         Event::ModeChanged { mode } => json!({"sessionUpdate": "current_mode_update", "currentModeId": mode}),

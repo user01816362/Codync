@@ -418,7 +418,7 @@ fn plan(input: &Value) -> Option<Event> {
         .iter()
         .map(|t| serde_json::json!({"content": t["content"], "status": t["status"], "priority": "medium"}))
         .collect::<Vec<_>>();
-    Some(Event::Plan { entries: Value::Array(entries) })
+    Some(Event::Plan { entries: Value::Array(entries), research: false })
 }
 
 /// ACP's kind for one of Claude Code's tools.
