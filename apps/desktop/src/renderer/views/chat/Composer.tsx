@@ -101,7 +101,7 @@ function DestinationComposer({ botId, reply, editing, about, thread, cancelReply
   const working = thread ? thread.working : !!bot && isWorkingIn(bot, botId)
   // A thread says itself whether it takes files: one about to start may have no bot yet.
   const canAttach = !editing && (thread ? !!thread.files : !!bot)
-  const attach = useComposerFiles(canAttach, thread?.keepFiles)
+  const attach = useComposerFiles(canAttach, thread?.keepFiles ?? draftKey)
   const files = attach.files
   const empty = !draft.trim() && !files.length
   // A thread's first message waits for the computer's answer (`ThreadBox.send`).
@@ -145,7 +145,7 @@ function DestinationComposer({ botId, reply, editing, about, thread, cancelReply
   const hostVersion = store.hostVersion?.version
   const allCommands = slashCommands(bot, '', plugins.installedSkills, members, hostVersion, store.hasPlanThreads)
   const offered = chatCommands(allCommands, !!thread)
-  const capsules = editing ? [] : capsulesOf(offered, hostVersion)
+  const capsules = editing ? capsulesOf([], hostVersion) : capsulesOf(offered, hostVersion)
   const commands = trigger === null ? [] : offeredAt(matching(offered, trigger.query), trigger.place, hostVersion)
 
   const run = (command: SlashCommand) => {
@@ -171,7 +171,7 @@ function DestinationComposer({ botId, reply, editing, about, thread, cancelReply
   const commandMenu = useComposerMenu(draft, trigger?.end ?? -1, commands, run, (c) => returnRuns(c, trigger?.query ?? ''))
 
   const submit = () => {
-    const command = editing || files.length || thread ? null : builtInCommand(bot, draft, members, hostVersion, store.hasPlanThreads)
+    const command = editing || files.length || thread ? null : builtInCommand(bot, draft, hostVersion, store.hasPlanThreads)
     if (!command && !canSend) return
     // Sent once the words still on their way are in the box, with what was typed.
     if (dictation.busy) return dictation.finish(submitLater)

@@ -207,8 +207,6 @@ function BotSettingsForm({ draft, onChange, error, plugins, inspector = false, p
       </> : null}
     </VStack>
   ) : null
-  // Only where Codync summarizes the chat (its bot says): CardSection gives every child a row.
-  const compaction = saved && saved.compaction !== null ? <CompactionRow key="compaction" draft={draft} bot={saved} onChange={onChange} /> : null
   const frequentSettings = (
     <>
       <CardSection title="Instructions">{instructions}</CardSection>
@@ -216,8 +214,7 @@ function BotSettingsForm({ draft, onChange, error, plugins, inspector = false, p
         {step}
         {agent}
         {fallbacks}
-        {advisor}
-        {compaction}
+        {threadSettings}
       </CardSection>
     </>
   )

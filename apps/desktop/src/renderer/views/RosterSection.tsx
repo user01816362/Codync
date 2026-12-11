@@ -51,7 +51,7 @@ export function RosterSection({ compact = false, name, count, dot, folded, toggl
       </button>
         {!compact ? <IconButton title="Folder options" icon="ellipsis" size={24} onClick={(event) => {
         const rect = event.currentTarget.getBoundingClientRect()
-        onContext(rect.right, rect.bottom)
+        onContext?.(rect.right, rect.bottom)
       }} /> : null}
       </div>
       <div className={`computer-roster-content ${folded ? 'collapsed' : ''}`} inert={folded} aria-hidden={folded}>
