@@ -202,9 +202,7 @@ public final class CloudMachineStore {
     @discardableResult
     public func importMachine(_ machine: ImportableMachine, on provider: String) async -> Bool {
         await run(.importing(machine.providerId)) {
-            let added = try await tracked(.cloudComputerImported(.imported, provider: provider), failed: { .cloudComputerImported(.init($0), provider: provider) }) {
-                try await cloud.importCloudMachine(provider: provider, providerId: machine.providerId, name: machine.name)
-            }
+            let added = try await cloud.importCloudMachine(provider: provider, providerId: machine.providerId, name: machine.name)
             generation += 1
             importable[provider]?.removeAll { $0.providerId == machine.providerId }
             show(machines + [added])
