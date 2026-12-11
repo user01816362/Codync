@@ -27,16 +27,16 @@ function submenu(items: MenuItem[]) {
   return move.submenu
 }
 
-test('Move to section offers the other sections (hidden bots\' too), a new one, and out of its own', () => {
+test('Move to section offers other folders (including hidden bots), Unassigned, and a new folder', () => {
   const { store, calls, naming, bot } = computer()
   const rows = submenu(moveToSectionItems(bot('work'), store, (n) => naming.push(n)))
-  assert.deepEqual(rows.map((r) => r.title), ['archive', 'Home', 'Work', 'Unassigned', 'New folder…'])
-  assert.equal(rows.find(row => row.title === 'Work')?.selected, true)
+  assert.deepEqual(rows.map((r) => r.title), ['archive', 'Home', 'Unassigned', 'New folder…'])
+  assert.equal(rows.some((row) => row.title === 'Work'), false, 'the current folder is not a move target')
   // Section names show as the user typed them ("Home" stays "Home" in any language); the rest is translated.
-  assert.deepEqual(rows.map((r) => r.verbatim === true), [true, true, true, false, false])
+  assert.deepEqual(rows.map((r) => r.verbatim === true), [true, true, false, false])
   rows[1]!.action?.()
+  rows[2]!.action?.()
   rows[3]!.action?.()
-  rows[4]!.action?.()
   assert.deepEqual(naming.map((n) => [n.title, n.name]), [['New folder', '']])
   naming[0]!.save('Side')
   assert.deepEqual(calls, [['move', 'work', 'Home'], ['move', 'work', null], ['move', 'work', 'Side']])
