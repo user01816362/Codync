@@ -151,9 +151,4 @@ struct ThreadsTab: View {
             Binding(get: { grouping == by.rawValue }, set: { on in grouping = (on ? by : .none).rawValue }),
             .threads, option, reduceMotion: reduceMotion))
     }
-        ListLayout.option(title, Binding(get: { grouping == by.rawValue }, set: { on in
-
-            withAnimation(Motion.reduced(Motion.layout, reduceMotion)) { grouping = (on ? by : .none).rawValue }
-        }))
-    }
 }
