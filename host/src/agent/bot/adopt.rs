@@ -123,7 +123,7 @@ impl Actor {
                 dirty: false,
             };
         }
-        self.prompt_id = Some(kept.prompt);
+        self.prompt_id = kept.prompt;
         self.hub.team.start_turn_with_collaboration(
             &self.cfg.id,
             crate::chat::team::Turn::Chat(0),
@@ -150,7 +150,6 @@ impl Actor {
         let Some(conn) = &self.conn else { return false };
         if !self.hub.is_stopping()
             || !self.resumes()
-            || self.active_routine.is_some()
             || self.compacting.is_some()
             || self.agent_turn.is_some()
             || self.held_done.is_some()

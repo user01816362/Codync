@@ -51,6 +51,25 @@ pub(crate) async fn approve(
     if how == Approved::Mode {
         return Ok(how);
     }
+    ask(hub, source, title, detail, deadline).await?;
+    Ok(how)
+}
+
+/// Always ask the user, even when the bot's mode normally approves its own actions. Used for proposals that create a
+/// room requiring the user's explicit decision.
+pub(crate) async fn approve_explicit(
+    hub: &Hub,
+    source: &BotConfig,
+    action: OwnAction,
+    title: String,
+    detail: String,
+    deadline: Instant,
+) -> Result<()> {
+    crate::analytics::own_action_approval(hub, action, Approved::Card);
+    ask(hub, source, title, detail, deadline).await
+}
+
+async fn ask(hub: &Hub, source: &BotConfig, title: String, detail: String, deadline: Instant) -> Result<()> {
     if detail.encode_utf16().count() > MAX_CARD_DETAIL {
         bail!(
             "this change is too long for its approval card to show in full (at most {MAX_CARD_DETAIL} characters): \
@@ -60,7 +79,7 @@ pub(crate) async fn approve(
     let (reply, answer) = oneshot::channel();
     hub.send_cmd(&source.id, Cmd::Approve { title, detail, reply })?;
     let why = match tokio::time::timeout_at(deadline, answer).await {
-        Ok(Ok(true)) => return Ok(how),
+        Ok(Ok(true)) => return Ok(()),
         Ok(_) => "the user didn't allow this change; nothing changed",
         Err(_) => "the user didn't answer the approval card in time; nothing changed",
     };

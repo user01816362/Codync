@@ -68,6 +68,7 @@ unicode-width = "0.2"
 url = "2.5.8"
 uuid = { version = "1.26.1", features = ["v4", "v7"] }
 x-wing = "0.1.1"
+x25519-dalek = { version = "3.0.0", features = ["static_secrets"] }
 
 zeroize = "1"
 image = { version = "0.25", default-features = false, features = ["png", "jpeg", "webp"] }

@@ -50,7 +50,6 @@ struct Runtime {
 
 // A status snapshot from `cloudflared`, not a decision: each bool says what an external
 // tool reported, and the screens read them together.
-#[allow(clippy::struct_excessive_bools, reason = "independent tunnel configuration flags")]
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Status {

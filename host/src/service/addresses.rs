@@ -1,8 +1,6 @@
 //! The addresses phones dial this host at, sent in the pairing link and every `hello`.
 
-use serde_json::Value;
 use std::net::IpAddr;
-use std::process::Command;
 use std::sync::LazyLock;
 
 /// The most addresses sent, best first: a phone keeps at most this many, and a longer list is cut to it.

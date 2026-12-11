@@ -5,7 +5,7 @@ use std::time::{Duration, Instant};
 
 use super::super::app::{After, AgentModel, App, BotWork, Entry, ModelKey, Overlay, Toggle, rename_fold};
 use super::super::l10n::tr;
-use super::{Market, MemoryMode, Reply, Shell, open_browser, s};
+use super::{Market, MemoryMode, Reply, Shell, Submit, open_browser, s};
 use crate::analytics::reported::{ConnectFailure, ConnectOutcome, ConnectorFrom, Reported};
 
 impl App {

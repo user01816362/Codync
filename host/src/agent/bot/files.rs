@@ -222,12 +222,12 @@ impl Actor {
             self.set_activity("Working…");
             Ok(())
         })();
+        self.report_file(voice, result.as_ref().err());
         if let Some(reply) = completed.reply {
             let _ = reply.send(result);
         } else if let Err(error) = result {
             tracing::warn!(bot = %self.cfg.id, error = %error, "couldn't publish agent image");
         }
-        self.report_file(voice, result.as_ref().err());
     }
 
     /// `file_shared`: where the file went (`source`), and how it ended, a refusal's category in `error`. Never the

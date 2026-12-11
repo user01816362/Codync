@@ -218,9 +218,7 @@ impl Actor {
             && self.perms.is_empty()
             && self.asked.is_empty()
             && self.active_group.is_none()
-            && self.active_routine.is_none()
             && self.active_workflow.is_none()
-            && self.routine_completion.is_none()
             && self.cancel_deadline.is_none()
             && !self.runs_in_background()
     }

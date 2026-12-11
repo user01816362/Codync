@@ -119,7 +119,7 @@ pub(super) fn string<'a>(args: &'a Value, key: &str) -> Result<&'a str> {
 
 pub(super) fn agent(hub: &Hub, id: &str) -> Result<BotConfig> {
     let row = hub.store.bot(id)?.filter(|row| !row.deleted && !row.config.is_group()).context("unknown bot")?;
-    if row.config.is_room() {
+    if row.config.is_group_chat() {
         return hub
             .store
             .bot(row.config.owner())?

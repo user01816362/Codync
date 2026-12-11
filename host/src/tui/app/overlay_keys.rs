@@ -199,6 +199,7 @@ impl App {
                 (!(matches!(o, Overlay::Pair(PairCode::QuestionOnly)) && self.pairing_requests.is_empty())).then_some(o)
             }
             Overlay::Workflows(sheet) => self.workflows_key(*sheet, k),
+            Overlay::Kofi(sheet) => sheet.key(k),
             // A new code: after a failure, or in place of the one shown.
             o @ Overlay::Pair(PairCode::QuestionOnly) if k.code == KeyCode::Char('r') => Some(o),
             Overlay::Pair(_) if k.code == KeyCode::Char('r') => {

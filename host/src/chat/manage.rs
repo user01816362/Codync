@@ -20,16 +20,10 @@ use tokio::time::Instant;
 mod writes;
 pub use writes::Writes;
 
-/// How long a change waits for the user's answer on its approval card: less than Codex's MCP tool timeout (300 s;
-/// codex-acp sets none for Codync's servers), which gives up on a call without telling the server.
-pub const APPROVAL_TIMEOUT: Duration = Duration::from_secs(270);
 const MAX_ROUTINES: usize = 20;
 /// Most bots created by bots at once: each manages the team too, so a manager (or a routine it wrote) can't multiply
 /// them without end.
 pub(crate) const MAX_CREATED: usize = 20;
-/// What every client shows of an approval card's details (their `PermissionCard`s cut it there), in UTF-16 units.
-pub const MAX_CARD_DETAIL: usize = 2000;
-
 pub const INSTRUCTIONS: &str = "You manage the user's team of Codync bots. list_team shows every bot's setup and \
 routines, yours and hidden bots included. create_bot adds a bot, which can manage the team too; update_bot changes a \
 bot's name, instructions, model and its settings (effort…), fallbacks, avatar, routines or visibility, yours included \

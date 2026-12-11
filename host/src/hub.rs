@@ -736,7 +736,7 @@ impl Hub {
         );
         let group = self.store.bot(id)?.is_some_and(|r| r.config.is_group());
         if !group {
-            self.send_cmd(id, Cmd::NewSession)?;
+            self.send_cmd(id, Cmd::NewSession(crate::agent::bot::StartedBy::User))?;
         }
         {
             let _g = self.emit_lock.locked();

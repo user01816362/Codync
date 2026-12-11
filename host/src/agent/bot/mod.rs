@@ -123,11 +123,9 @@ pub fn spawn(hub: Arc<Hub>, base: BotConfig) -> BotHandle {
         lane,
         turn_session: None,
         active_group: None,
-        active_routine: None,
         active_workflow: None,
         routine_deadline: None,
         routine_timed_out: false,
-        routine_completion: None,
         session_fresh: false,
         model_moved: false,
         unfiled: codex_section::Unfiled::default(),
@@ -324,14 +322,6 @@ enum Seg {
     Open { kind: SegKind, entry_id: String, buf: String, flushed: Instant, dirty: bool },
 }
 
-struct RoutineCompletion {
-    id: String,
-    status: crate::routines::Status,
-    detail: Option<String>,
-    text: Option<String>,
-    timed_out: bool,
-}
-
 struct Actor {
     hub: Arc<Hub>,
     /// The bot as the user set it up.
@@ -348,14 +338,11 @@ struct Actor {
     /// The session the current turn prompts.
     turn_session: Option<String>,
     active_group: Option<GroupTurn>,
-    active_routine: Option<String>,
     active_workflow: Option<String>,
     /// The running workflow step's time limit; a thread's routine run's, for its session's setup.
     routine_deadline: Option<Instant>,
     /// The workflow step hit its time limit, and its agent was stopped.
     routine_timed_out: bool,
-    /// A routine ended but its result still needs a durable SQLite commit.
-    routine_completion: Option<RoutineCompletion>,
     /// True until the first prompt of a new ACP session has been sent.
     session_fresh: bool,
     /// The chain moved the bot to another model on its login (`settle_model`): the session it reopens next is set to
@@ -405,7 +392,6 @@ struct Actor {
     /// A completed prompt waits briefly for direct ACP image snapshots to finish.
     image_done: Option<(Done, Instant)>,
     stream: Option<stream::ActiveStream>,
-    active_request: Option<crate::chat::team::BotRequest>,
     /// A thread's running turn works a task that came from here (`chat::work`): a routine's run and another bot's
     /// request keep their own rules. Anything else: the bot's own.
     task_source: crate::chat::work::Source,
@@ -610,9 +596,6 @@ impl Actor {
                 inc = recv_incoming(&mut self.conn) => self.on_incoming(inc).await,
                 Some(done) = done_rx.recv() => self.turn_ended(done, &done_tx).await,
                 _ = flush_tick.tick() => {
-                    if self.routine_completion.is_some() {
-                        self.retry_routine_completion();
-                    }
                     self.finish_pending_images(&done_tx).await;
                     self.flush(false);
                     // The agent's shim holds only what this host hasn't handled yet.
@@ -620,7 +603,11 @@ impl Actor {
                         conn.acp.ack(&conn.rx).await;
                     }
                     self.expire_abandoned().await;
-                    if (self.active_workflow.is_some() || self.active_routine.is_some()) && self.turn.is_some() && self.routine_deadline.is_some_and(|deadline| Instant::now() >= deadline) && !self.routine_timed_out {
+                    if self.active_workflow.is_some()
+                        && self.turn.is_some()
+                        && self.routine_deadline.is_some_and(|deadline| Instant::now() >= deadline)
+                        && !self.routine_timed_out
+                    {
                         self.routine_timed_out = true;
                         self.stop_requested = true;
                         self.kill_agent().await;

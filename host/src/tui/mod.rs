@@ -59,6 +59,7 @@ pub async fn run(url: Option<String>, port: u16, token: Option<String>) -> Resul
     app.on_this_computer = on_this_computer;
     app.port = port;
     app.open_whats_new();
+    app.open_kofi();
     let mut drafts = match drafts::Drafts::load(&app.url).await {
         Ok(saved) => {
             app.drafts = saved.restore();
@@ -117,6 +118,7 @@ pub async fn run(url: Option<String>, port: u16, token: Option<String>) -> Resul
             app.tick();
             app.report_screen();
             app.whats_new_seen();
+            app.kofi_seen();
             term.draw(|f| view::draw(f, &mut app))?;
             dirty = false;
         }

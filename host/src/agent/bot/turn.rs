@@ -159,7 +159,7 @@ impl Actor {
         } else {
             crate::chat::team::Turn::Chat(self.reply_hops.unwrap_or(0))
         };
-        let collaboration = if self.active_request.is_some() {
+        let collaboration = if self.in_request() {
             None
         } else {
             Some(
@@ -562,19 +562,6 @@ impl Actor {
                 self.set_session(Some(&slot), None);
             }
         }
-        if routine {
-            let (status, detail) = if self.routine_timed_out {
-                (crate::routines::Status::Failed, Some(crate::routines::TIMED_OUT.into()))
-            } else if stopped {
-                (crate::routines::Status::Cancelled, Some(crate::routines::STOPPED_BY_USER.into()))
-            } else if failed || stop_reason != "end_turn" {
-                (crate::routines::Status::Failed, Some(crate::routines::did_not_finish(&stop_reason)))
-            } else {
-                (crate::routines::Status::Succeeded, None)
-            };
-            let text = (status == crate::routines::Status::Succeeded).then(|| final_text.clone()).flatten();
-            self.finish_routine(status, detail, text);
-        }
         for id in &self.turn_entries {
             if let Some(entry) = self.hub.store.entry(id)
                 && let Some(task) = entry.data["taskId"].as_str()
@@ -589,7 +576,6 @@ impl Actor {
                 tracing::error!(%error, "couldn't record task result");
             }
         }
-        self.complete_request(reply, stopped);
         self.complete_group(if stopped || failed || stop_reason != "end_turn" {
             Err(anyhow!("turn did not complete ({stop_reason})"))
         } else {

@@ -555,6 +555,7 @@ pub enum Overlay {
     Mcp(Box<super::super::manage::McpSheet>),
     WhatsNew(WhatsNew),
     Workflows(Box<WorkflowSheet>),
+    Kofi(KofiSheet),
 }
 
 pub struct Toast {

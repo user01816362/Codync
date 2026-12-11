@@ -32,7 +32,7 @@ impl Actor {
         ensure!(!self.stop_requested, "turn is stopping");
         ensure!(self.turn.is_some(), "no turn is running");
         ensure!(
-            self.active_group.is_none() && self.active_request.is_none() && self.active_routine.is_none(),
+            self.active_group.is_none() && !self.in_request() && !self.in_routine(),
             "stream_message is available only in the bot's own chat"
         );
         match action {

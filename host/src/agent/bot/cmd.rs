@@ -21,8 +21,6 @@ pub enum Cmd {
     RefreshTools,
     /// A cloud computer's keeper started again, forgetting the grants the agent was started with.
     KeeperRestarted,
-    /// A scheduled routine run is due (`routines::runner`).
-    Routine(String),
     /// A follow-up the bot set for itself is due (`routines::follow_up`): a turn in its own chat.
     FollowUp(String),
     /// One of the bot's tasks ended (`chat::work`): its report, for a turn in the bot's chat.
@@ -206,7 +204,6 @@ pub enum Cmd {
 }
 
 pub(super) enum Queued {
-    Routine(String),
     FollowUp(String),
     TaskReport(crate::chat::work::Report),
     WorkflowStep(String),

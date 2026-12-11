@@ -5,8 +5,9 @@
 //! chat records it. Deleting a group stays the user's.
 
 use crate::chat::group::valid_members;
-use crate::chat::manage::{APPROVAL_TIMEOUT, MAX_CARD_DETAIL, MAX_CREATED, approve, notice, text};
+use crate::chat::manage::{MAX_CREATED, notice, text};
 use crate::chat::naming::MAX_NAME_CHARS;
+use crate::chat::own_action::{APPROVAL_TIMEOUT, MAX_CARD_DETAIL, OwnAction, approve, approve_explicit};
 use crate::chat::profile::{MAX_INSTRUCTIONS_CHARS, checked_instructions, checked_name};
 use crate::hub::Hub;
 use crate::store::{AVATAR_COLORS, AVATAR_SHAPES, BotConfig};
@@ -72,10 +73,16 @@ pub async fn call(hub: &Arc<Hub>, bot: &str, name: &str, args: &Value) -> Result
         bail!("this bot may not manage groups: the user turns that on in its settings");
     }
     if name == "propose_meeting" {
-        let mut approving = source.clone();
-        approving.permission = crate::store::Permission::Ask;
         let detail = crate::chat::meetings::approval_detail(hub, args)?;
-        approve(hub, &approving, "Create meeting room and invite delegates".into(), detail, deadline).await?;
+        approve_explicit(
+            hub,
+            &source,
+            OwnAction::Team,
+            "Create meeting room and invite delegates".into(),
+            detail,
+            deadline,
+        )
+        .await?;
         return crate::chat::meetings::create(hub, args, Some(source.owner()));
     }
     match name {
@@ -136,7 +143,7 @@ async fn create(hub: &Arc<Hub>, source: &BotConfig, args: &Value) -> Result<Valu
     if detail.encode_utf16().count() > MAX_CARD_DETAIL {
         bail!("this change is too long for its approval card to show in full: shorten the instructions");
     }
-    approve(hub, source, format!("Create group {name}"), detail, deadline).await?;
+    approve(hub, source, OwnAction::Team, format!("Create group {name}"), detail, deadline).await?;
     let created = {
         let hub = hub.clone();
         tokio::task::spawn_blocking(move || hub.create_bot(cfg)).await??
@@ -190,7 +197,7 @@ async fn update(hub: &Arc<Hub>, source: &BotConfig, args: &Value) -> Result<Valu
     if detail.encode_utf16().count() > MAX_CARD_DETAIL {
         bail!("this change is too long for its approval card to show in full: shorten the instructions");
     }
-    approve(hub, source, format!("Change group {}", before.name), detail, deadline).await?;
+    approve(hub, source, OwnAction::Team, format!("Change group {}", before.name), detail, deadline).await?;
     let patch = {
         let mut patch = Value::Object(fields);
         patch["id"] = group_id.clone().into();

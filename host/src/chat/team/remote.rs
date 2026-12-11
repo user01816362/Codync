@@ -366,7 +366,6 @@ async fn send(hub: &Arc<Hub>, node: &Node, source: &BotConfig, to: &Target, lett
 
 /// Opens `source`'s request `id` to `peer` (at `address`): its exchange notice, and the waiter its
 /// answer ends. Returns the notice and its heading.
-#[allow(clippy::too_many_arguments, reason = "one request records its destination, session and collaboration")]
 fn open_request(
     hub: &Hub,
     source: &BotConfig,

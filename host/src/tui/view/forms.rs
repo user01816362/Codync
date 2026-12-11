@@ -21,6 +21,9 @@ use super::time::{MONTHS, local, month_day};
 use crate::store::{Limit, LimitKey, WorktreeMode};
 use codync_mem::compaction::Threshold;
 
+/// The help and buttons under the fields.
+const FOOTER: u16 = 3;
+
 /// A worktree mode's name and its one line.
 fn worktree_mode_text(mode: WorktreeMode) -> (&'static str, &'static str) {
     match mode {

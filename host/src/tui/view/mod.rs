@@ -14,6 +14,7 @@ mod file_preview;
 mod forms;
 mod goto;
 mod help;
+mod kofi;
 mod lead_agent;
 mod mcp_access;
 mod network;

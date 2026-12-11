@@ -2,8 +2,7 @@
 
 use super::decisions::Picked;
 use super::{
-    Actor, CANCEL_GRACE, Cmd, Done, HostTurn, Inflight, NoticeStyle, Queued, RESUME_PROMPT, RoutineCompletion,
-    StartedBy,
+    Actor, CANCEL_GRACE, Cmd, Done, HostTurn, Inflight, NoticeStyle, Queued, RESUME_PROMPT, StartedBy,
 };
 use crate::agent::fallback::carry::Change;
 use crate::agent::own_memory;
@@ -22,7 +21,6 @@ impl Actor {
         match cmd {
             Cmd::RefreshTools => self.restart_stale(),
             Cmd::KeeperRestarted => self.keeper_restarted().await,
-            Cmd::Routine(id) => self.enqueue(Queued::Routine(id), done_tx).await,
             Cmd::FollowUp(id) => self.enqueue(Queued::FollowUp(id), done_tx).await,
             Cmd::TaskReport(report) => self.enqueue(Queued::TaskReport(report), done_tx).await,
             Cmd::WorkflowStep { step_id } => self.enqueue(Queued::WorkflowStep(step_id), done_tx).await,
@@ -398,7 +396,7 @@ impl Actor {
             self.restart_agent().await;
         }
         let main = Lane::main(&self.cfg.id);
-        while self.turn.is_none() && self.routine_completion.is_none() && !self.queue.is_empty() {
+        while self.turn.is_none() && !self.queue.is_empty() {
             if self.queue_paused() && matches!(self.queue.front(), Some(Queued::User { .. })) {
                 let Some(at) = self.queue.iter().position(|item| !matches!(item, Queued::User { .. })) else { return };
                 if let Some(item) = self.queue.remove(at) {
@@ -430,30 +428,6 @@ impl Actor {
                         Err(error) => {
                             self.hub.workflows.finish(&self.hub, &id, None, Some(&format!("{error:#}")), false);
                             self.active_workflow = None;
-                        }
-                    }
-                    continue;
-                }
-                Some(Queued::Routine(_)) => {
-                    let Some(Queued::Routine(id)) = self.queue.pop_front() else { unreachable!("front is a routine") };
-                    self.active_routine = Some(id.clone());
-                    self.routine_timed_out = false;
-                    match self.hub.routines.begin(&self.hub, &self.cfg.id, &id) {
-                        Ok(Some(prepared)) => {
-                            self.routine_deadline = Some(Instant::now() + prepared.timeout);
-                            if let Err(error) =
-                                self.start_turn(prepared.lane, &[], &prepared.prompt, false, done_tx).await
-                            {
-                                self.start_error(error, done_tx).await;
-                            }
-                        }
-                        Ok(None) => {
-                            self.active_routine = None;
-                            self.hub.routines.release(&self.cfg.id);
-                        }
-                        Err(error) => {
-                            let why = crate::routines::could_not_start(format_args!("{error:#}"));
-                            self.finish_routine(crate::routines::Status::Failed, Some(why), None);
                         }
                     }
                     continue;
@@ -767,50 +741,6 @@ impl Actor {
         }
     }
 
-    pub(super) fn finish_routine(
-        &mut self,
-        status: crate::routines::Status,
-        detail: Option<String>,
-        text: Option<String>,
-    ) {
-        if let Some(id) = self.active_routine.take() {
-            let timed_out =
-                self.routine_timed_out || self.routine_deadline.is_some_and(|deadline| Instant::now() >= deadline);
-            self.routine_completion = Some(RoutineCompletion { id, status, detail, text, timed_out });
-            self.routine_deadline = None;
-            self.retry_routine_completion();
-        }
-    }
-
-    /// Keep a finished routine's result queued until SQLite accepts the durable completion.
-    pub(super) fn retry_routine_completion(&mut self) -> bool {
-        let Some(completion) = &self.routine_completion else { return true };
-        let ran = crate::routines::Ran { timed_out: completion.timed_out, thread: None };
-        match self.hub.routines.complete(
-            &self.hub,
-            &completion.id,
-            completion.status,
-            completion.detail.clone(),
-            completion.text.clone(),
-            &ran,
-        ) {
-            Ok(()) => {
-                let slot = crate::routines::session_slot(&completion.id);
-                self.routine_completion = None;
-                self.set_session(Some(&slot), None);
-                true
-            }
-            Err(error) => {
-                tracing::error!(
-                    error = format!("{error:#}"),
-                    run = completion.id,
-                    "couldn't save routine result; will retry"
-                );
-                false
-            }
-        }
-    }
-
     /// Grok Bot's upgrade resume: the previous host process stopped mid-turn, so
     /// the agent is told, in the same session, to finish without redoing steps.
     pub(super) async fn resume_interrupted(&mut self, lane: Lane, done_tx: &mpsc::UnboundedSender<Done>) {
@@ -843,7 +773,6 @@ impl Actor {
     pub(super) fn resumes(&self) -> bool {
         !self.hub.ceilings.holds(&self.cfg.id)
             && self.active_group.is_none()
-            && self.active_routine.is_none()
             && self.host_turn.is_none_or(HostTurn::resumed)
             && self.active_workflow.is_none()
     }

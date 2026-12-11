@@ -165,6 +165,7 @@ pub(super) fn overlay(buf: &mut Buffer, area: Rect, app: &mut App, top: &Overlay
         Overlay::Mcp(s) => super::mcp_access::mcp_access(buf, area, s),
         Overlay::WhatsNew(s) => super::whats_new::whats_new(buf, area, s),
         Overlay::Workflows(sheet) => super::workflows::workflows(buf, area, app, sheet),
+        Overlay::Kofi(sheet) => super::kofi::kofi(buf, area, sheet),
     }
 }
 

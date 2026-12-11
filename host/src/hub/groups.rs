@@ -12,7 +12,7 @@ impl Hub {
             && room.data["meeting"]["status"] == "awaiting_owner"
         {
             return Runtime {
-                status: BotStatus::NeedsInput,
+                status: BotStatus::NeedsYou,
                 activity: "Review meeting decision".into(),
                 ..Runtime::default()
             };

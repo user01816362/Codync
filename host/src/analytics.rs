@@ -29,7 +29,7 @@ pub use dream::{
 };
 pub use event::Event;
 pub use lifecycle::{
-    DiscoveryStage, KV_STARTED, KeeperState, PairedAccount, PathStage, SleepOutcome, Via, cloud_keeper_checked,
+    DiscoveryStage, KV_STARTED, PairedAccount, PathStage, SleepOutcome, Via,
     cloud_sleep_asked, device_paired, discovery_failed, handshake_failed, host_started, join_from_phone_answered,
     login_path_checked, phone_connected, push_trimmed, remote_screen_finished,
 };
