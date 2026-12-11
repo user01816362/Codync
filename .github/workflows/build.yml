@@ -17,11 +17,10 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  # One macOS job on purpose: two jobs asking for a macOS arm64 runner at once race for
-  # scarce capacity, and a job that waits 15 minutes without one is cancelled.
-  # Intel avoids the constrained ARM64 runner pool; packaging still targets Apple Silicon.
+  # One macOS job on purpose: the Xcode 27 runner is Apple Silicon only, and the app
+  # packages for Apple Silicon as well.
   macos:
-    runs-on: macos-26-intel
+    runs-on: xcode-27
     steps:
       - uses: actions/checkout@v7
 
