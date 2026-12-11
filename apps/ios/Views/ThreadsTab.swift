@@ -68,7 +68,6 @@ struct ThreadsTab: View {
                         group(.computer, "Group by computer", .computer)
                         group(.status, "Group by status", .status)
                         Divider()
-                        ListLayout.option("Sort by status", ListLayout.tracked($byStatus, .threads, .status, reduceMotion: reduceMotion))
                         ListLayout.option("Sort by last active", ListLayout.tracked($byActivity, .threads, .activity, reduceMotion: reduceMotion))
                         if !statusKeepers.isEmpty {
                             Divider()

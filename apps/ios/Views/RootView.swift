@@ -198,6 +198,15 @@ struct RootView: View {
         }
     }
 
+    private var screen: AnalyticsEvent.Screen {
+        switch app.tab {
+        case .bots: .bots
+        case .threads: .allWork
+        case .workflows: .workflows
+        case .settings: .settings
+        }
+    }
+
     /// Signed out, a build with accounts offers signing in or going on without one. While Clerk restores, the last
     /// signed-in account's context stays on screen, so an offline launch still reaches its computers.
     private var mustSignIn: Bool {

@@ -124,6 +124,18 @@ struct ComputersView: View {
         accounts.cloudComputers.filter { c in !accounts.computers.contains { $0.id == c.computerId } }
     }
 
+    private struct HiddenBot: Identifiable {
+        let store: BotStore
+        let bot: Bot
+        let id: String
+    }
+
+    private var hiddenBots: [HiddenBot] {
+        accounts.computers.compactMap { accounts.store(for: $0.id) }.flatMap { store in
+            store.hiddenBots.map { HiddenBot(store: store, bot: $0, id: "\(store.computer.id)/\($0.id)") }
+        }
+    }
+
     /// The marketplace and screen open over the app, once this sheet has slid away.
     private func closeSheet(then open: @escaping @MainActor () -> Void) {
         dismissModal()

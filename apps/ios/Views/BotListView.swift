@@ -495,6 +495,11 @@ struct BotListView: View {
         .itemProvider { lift(.computer(id, store)) }
     }
 
+    /// Reports which of a computer's heading's spots took a tap (`computer_heading_tapped`), then does it.
+    private func headingTapped(_ target: AnalyticsEvent.ComputerHeadingTarget, _ action: () -> Void) {
+        Analytics.shared.capture(.computerHeadingTapped(target))
+        action()
+    }
 
     /// A section's heading: tap folds its bots away (on this device); touch and hold to rename or
     /// remove it, its bots staying without one (merged: on every computer that has it). An older
