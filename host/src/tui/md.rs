@@ -360,7 +360,7 @@ mod tests {
     #[test]
     fn inline_escaped_punctuation_stays_literal() {
         let spans = inline(r"a \* b \[x\] \\ c", Style::default());
-        assert_eq!(spans.iter().map(|s| s.content.as_ref()).collect::<String>(), "a * b [x] \ c");
+        assert_eq!(spans.iter().map(|s| s.content.as_ref()).collect::<String>(), r"a * b [x] \ c");
         let spans = inline(r"[A \[source\]](https://example.com)", Style::default());
         assert_eq!(spans.iter().map(|s| s.content.as_ref()).collect::<String>(), "A [source]");
     }
