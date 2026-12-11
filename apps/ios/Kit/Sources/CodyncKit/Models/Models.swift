@@ -46,8 +46,6 @@ public struct Entry: Codable, Identifiable, Hashable, Sendable {
         data = try c.decode(EntryData.self, forKey: .data)
         createdAt = try c.decode(Int64.self, forKey: .createdAt)
         updatedAt = try c.decode(Int64.self, forKey: .updatedAt)
-        // Hosts before 2.51.0: goes when minHost reaches 2.51.0.
-        if let old = try? c.decode(OldHostWire.EntryRefs.self, forKey: .data) { data.adopt(old) }
     }
 
     /// Chat-visible (Grok Bot model): user messages, final replies, approval cards, notices. Of memory and context,
@@ -267,6 +265,14 @@ public struct UsageWindow: Codable, Hashable, Sendable, Identifiable {
         return date
     }
 
+    /// How the Usage tab names a window labeled `label`: "Session" for the 5-hour one, "Opus" for "Weekly · Opus",
+    /// else the label.
+    public static func title(ofLabel label: String) -> String {
+        if label == "5-hour" { return "Session" }
+        if let model = label.split(separator: " · ").dropFirst().first { return String(model) }
+        return label
+    }
+
     /// "resets in 3h 20m" / "resets Sep 26 at 12pm", or nil.
     public var resetDescription: String? {
         if let d = resetDate { return "resets in \(RelativeTime.until(d))" }
@@ -282,6 +288,8 @@ public struct Backend: Codable, Hashable, Sendable, Identifiable {
     public var installHint: String
     /// ACP registry id, for the agent's icon (`agent-<id>` in the asset catalog).
     public var registry: String?
+    /// Its cheapest model, an alias the agent moves to its newest release (Claude's `haiku`); nil where it has none.
+    public var cheapest: String?
     public var description: String?
     public var installed: Bool?
     /// Known to Codync by name: it can install and sign in to it.
@@ -301,9 +309,14 @@ public struct Backend: Codable, Hashable, Sendable, Identifiable {
     public var loginProfileSignIn: String?
     /// The variable names its API key usually goes in, to start a key form with.
     public var loginKeys: [String]?
+    /// True when the host lists this agent's MCP servers per login (`agentMcp`). Nil on older hosts.
+    public var agentMcp: Bool?
 
     /// An account login profile's agent signs it in itself, in a browser on the computer: no terminal opens.
     public var loginProfilesSignInInBrowser: Bool { loginProfileSignIn == "browser" }
+
+    /// The host lists this agent's MCP servers per login (`agentMcp`).
+    public var supportsAgentMcp: Bool { agentMcp == true }
 
     /// It can't run until Node.js is added to the computer.
     public var needsNode: Bool { node == "missing" }
@@ -381,10 +394,15 @@ public struct Hello: Codable, Sendable {
     public var canUpdate: Bool?
     /// The latest release the computer found; nil while unknown (development builds, older hosts).
     public var latestVersion: String?
+    /// Bots' agents outlive the host, so an update doesn't interrupt them (missing from older hosts: it does).
+    public var keepsWork: Bool?
     /// The computer could join an account: a signed-in phone may offer to add it (`HostClient.joinAccount`).
     public var canJoinAccount: Bool?
     /// A bot with a new message moves to the top of the roster (missing from older hosts).
     public var autoOrder: Bool?
+    /// The Threads lists show bot-started threads' status marks (`setBotThreadStatus`, off by default). Missing from
+    /// older hosts, which hide nothing.
+    public var botThreadStatus: Bool?
     /// This host serves workflows. Missing on older hosts, which is the same as false.
     public var workflows: Bool?
     /// This host starts a thread the user asks for (`startThread`). Missing on older hosts: it doesn't.
@@ -413,6 +431,18 @@ public struct Hello: Codable, Sendable {
     public var threadKeepDays: Int?
     /// The apps given MCP access can be listed and revoked here (`mcpClients`, `mcpClientRevoke`). Missing on older hosts.
     public var mcpAccess: Bool?
+    /// A bot chat's message box picks its agent, login and model with `setChatModel`. Missing on older hosts: it saves
+    /// the bot (`updateBot`).
+    public var chatModel: Bool?
+    /// A thread the user picked an agent for can follow its bot again (`setThreadModel` with `follow`). Missing on
+    /// older hosts.
+    public var threadFollow: Bool?
+    /// A message every agent was out of usage for goes out again on its own once a limit resets (`setAutoResend`, on
+    /// by default). Missing on older hosts, which have no switch.
+    public var autoResend: Bool?
+    /// Plan threads (`/plan`, `readPlan`, plan rows on `work`). Missing on older hosts: no
+    /// way in shows.
+    public var planThreads: Bool?
 }
 
 public struct RecentWorkspace: Codable, Sendable, Identifiable {
@@ -446,6 +476,8 @@ public struct GroupDraft: Codable, Hashable, Sendable {
     public var description = ""
     public var members: [String]
     public var pinned: Bool?
+    /// The group's limits (`groupRounds`, `groupReplies`); nil where the host has none, so it isn't sent.
+    public var limits: [String: Limit]?
 
     public init(name: String, description: String = "", members: [String]) {
         self.name = name
@@ -459,6 +491,7 @@ public struct GroupDraft: Codable, Hashable, Sendable {
         description = group.description
         members = group.members
         pinned = group.pinned
+        limits = group.limits
     }
 }
 
@@ -474,7 +507,6 @@ public struct BotDraft: Codable, Hashable, Sendable {
     /// The login profile it runs on. Sent as null when nil (`BotUpdate`): the login the computer already has.
     public var loginProfile: String?
     public var cwd: String
-    public var permission: String
     /// Sent as null when nil (`BotUpdate`): the agent's default.
     public var mode: String?
     public var model: String?
@@ -483,9 +515,9 @@ public struct BotDraft: Codable, Hashable, Sendable {
     /// Nil where the host has none (an older one), so it isn't sent.
     public var fallbacks: [BotFallback]?
     public var selfFallbacks: Bool?
-    /// Advisor mode's agent for the threads; nil turns it off (sent as null by `BotUpdate`).
+    /// Thread settings' agent for the threads; nil turns it off (sent as null by `BotUpdate`).
     public var threadAgent: BotFallback?
-    /// Nil where the host has no Advisor mode (an older one), so neither it nor `threadAgent` is sent.
+    /// Nil where the host has no Thread settings (an older one), so neither it nor `threadAgent` is sent.
     public var threadFallbacks: [BotFallback]?
     public var pinned: Bool?
     public var hidden: Bool?
@@ -502,6 +534,15 @@ public struct BotDraft: Codable, Hashable, Sendable {
     public var sharedMemory: Bool?
     /// Only sent when the user changes it.
     public var harnessMemory: Bool?
+    /// The memory settings: each only sent when the user changes it.
+    public var codyncMemory: Bool?
+    public var rememberPerson: Bool?
+    public var dreamAgent: DreamAgent?
+    public var dreamModelRule: DreamModelRule?
+    /// The whole map: the host keeps what is sent.
+    public var dreamModels: [String: String]?
+    public var dreamIdleMinutes: Int?
+    public var dreamBatch: Int?
     /// Nil where the host offers no setting (a new bot, an agent it can't ask), so it isn't sent.
     public var compaction: CompactionThreshold?
     /// Nil where the host has no box (an older one, a new bot), so it isn't sent.
@@ -510,6 +551,11 @@ public struct BotDraft: Codable, Hashable, Sendable {
     public var threadWorktrees: Bool?
     /// Nil where the host has no such setting, so it isn't sent.
     public var slowNearLimit: Bool?
+    public var slowNearLimitPercent: Int?
+    public var pauseNearLimit: Bool?
+    public var pauseNearLimitPercent: Int?
+    /// The bot's limits (`Limit.Key`), by wire key; sent whole, the host merges them. Nil where the host has none.
+    public var limits: [String: Limit]?
     /// The whole list, the first the default. Nil where the host has no projects (an older one), so it isn't sent.
     public var projects: [String]?
     /// Nil where the host has no such setting, so it isn't sent.
@@ -519,14 +565,13 @@ public struct BotDraft: Codable, Hashable, Sendable {
 
     public init(name: String = "", description: String = "", avatarColor: String = AvatarPalette.colors.randomElement()!.id,
                 avatarShape: String = AvatarPalette.shapes.randomElement()!, backend: String = "claude", cwd: String = "",
-                permission: String = "ask", mode: String? = AgentMode.auto) {
+                mode: String? = AgentMode.auto) {
         self.name = name
         self.description = description
         self.avatarColor = avatarColor
         self.avatarShape = avatarShape
         self.backend = backend
         self.cwd = cwd
-        self.permission = permission
         self.mode = mode
     }
 
@@ -540,7 +585,6 @@ public struct BotDraft: Codable, Hashable, Sendable {
         command = bot.command
         loginProfile = bot.loginProfile
         cwd = bot.managedWorkspace ? "" : bot.cwd
-        permission = bot.permission
         mode = bot.mode
         model = bot.model
         modelOptions = bot.modelOptions
@@ -563,6 +607,10 @@ public struct BotDraft: Codable, Hashable, Sendable {
         maxThreads = bot.maxThreads
         threadWorktrees = bot.threadWorktrees
         slowNearLimit = bot.slowNearLimit
+        slowNearLimitPercent = bot.slowNearLimitPercent
+        pauseNearLimit = bot.pauseNearLimit
+        pauseNearLimitPercent = bot.pauseNearLimitPercent
+        limits = bot.limits
         projects = bot.projects
         worktreeMode = bot.worktreeMode
         sharedFolders = bot.sharedFolders
@@ -624,13 +672,19 @@ public struct BotDraft: Codable, Hashable, Sendable {
             if self[keyPath: field] == base[keyPath: field] { draft[keyPath: field] = fresh[keyPath: field] }
         }
         follow(\.name); follow(\.description); follow(\.avatarColor); follow(\.avatarShape); follow(\.backend)
-        follow(\.command); follow(\.loginProfile); follow(\.cwd); follow(\.permission); follow(\.mode); follow(\.model); follow(\.modelOptions)
-        follow(\.fastMode); follow(\.fallbacks); follow(\.selfFallbacks); follow(\.pinned); follow(\.hidden)
+        follow(\.command); follow(\.loginProfile); follow(\.cwd); follow(\.mode); follow(\.model); follow(\.modelOptions)
+        follow(\.fastMode); follow(\.fallbacks); follow(\.selfFallbacks); follow(\.threadAgent); follow(\.threadFallbacks); follow(\.pinned); follow(\.hidden)
         follow(\.notify); follow(\.connectors); follow(\.skills); follow(\.computer); follow(\.manageTeam); follow(\.manageGroups)
-        follow(\.threadAgent); follow(\.threadFallbacks)
-        follow(\.sharedMemory); follow(\.harnessMemory); follow(\.offeredToNetwork); follow(\.reachableByAssistants)
-        follow(\.compaction); follow(\.maxThreads); follow(\.threadWorktrees); follow(\.slowNearLimit); follow(\.projects); follow(\.worktreeMode)
+        follow(\.sharedMemory); follow(\.harnessMemory); follow(\.codyncMemory); follow(\.rememberPerson)
+        follow(\.dreamAgent); follow(\.dreamModelRule); follow(\.dreamModels); follow(\.dreamIdleMinutes); follow(\.dreamBatch); follow(\.offeredToNetwork); follow(\.reachableByAssistants)
+        follow(\.compaction); follow(\.maxThreads); follow(\.threadWorktrees); follow(\.slowNearLimit); follow(\.slowNearLimitPercent); follow(\.pauseNearLimit); follow(\.pauseNearLimitPercent); follow(\.projects); follow(\.worktreeMode)
         follow(\.sharedFolders)
+        // Limit by limit: one changed on another device survives a save here that changed a different one.
+        if let fresh = fresh.limits {
+            var merged = draft.limits ?? [:]
+            for (key, value) in fresh where self.limits?[key] == base.limits?[key] { merged[key] = value }
+            draft.limits = merged
+        }
         return draft
     }
 }

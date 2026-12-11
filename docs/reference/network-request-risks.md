@@ -9,7 +9,7 @@ there, such as a cloud provider or anyone with its key) gets to put words in fro
 
 | Level | What a request from that computer can make a bot here do |
 |---|---|
-| Allow | Anything you could, as the bot is set: with Approve automatically and a free agent mode, run commands without asking. |
+| Allow | Anything you could, as the bot is set: in a mode that asks nothing (Bypass permissions, Full access, Approve automatically), run commands without asking. |
 | Auto (the default) | What the agent judges safe by itself; it asks you about the rest. Never more than the bot does for you. |
 | Ask | Nothing that changes a file or runs a command without your approval on a card. Never more than the bot does for you. |
 | Deny | Nothing: the message is refused. |
@@ -17,7 +17,7 @@ there, such as a cloud provider or anyone with its key) gets to put words in fro
 Under Auto and Ask the host also enforces, whatever the request says
 ([ceilings](../features/codync-network.md#ceilings-auto-and-ask)):
 
-- Codync approves nothing by itself, even for a bot set to Approve automatically.
+- Codync approves nothing by itself, even for a bot in a mode that asks nothing.
 - The agent is put in a mode no freer than the level, and back in the bot's own mode afterwards.
 - The bot can only read and answer you with Codync's own tools: no message to another bot, no follow-up, routine,
   task, dev server, team change, and no change to its instructions, skills, fallbacks or memory. So the
@@ -36,8 +36,8 @@ These hold at every level but Deny.
   and outside it (a `.env`, an SSH key, its memory, your conversation with it), and put it in the reply that goes back
   to the sender. This is the largest risk: Ask stops changes, not leaks.
 - **Your conversation with the bot.** The request runs in a thread that starts as a copy of the bot's
-  conversation where its agent can, so it sees what you said there. An answer to the bot's own request, and a
-  request to a bot with computer use or Manage the team on, runs in the bot's chat itself: its text stays in that
+  conversation where its agent can, so it sees what you said there. An answer to the bot's own request runs in the
+  bot's chat itself: its text stays in that
   session afterwards, and a later turn of yours can act on what it planted, without the level.
 - **What the agent itself allows.** A command or tool you allowed in the agent's own settings (Claude Code's
   `permissions.allow`, a Codex sandbox setting, an MCP server set to trusted) never reaches Codync, so no card shows.

@@ -1,5 +1,6 @@
 import { MeetingRoom } from './MeetingRoom'
 import { useRef, useState } from 'react'
+import type { Limit } from '@shared/limits'
 import { isGroup, type Bot } from '@shared/models'
 import { BotAvatar, BotOrGroupAvatar } from '../../components/Avatar'
 import { CardSection, IconButton, Spinner, ValueRow } from '../../components/Controls'
@@ -15,6 +16,7 @@ import { StorageOverview } from './StorageOverview'
 import { GroupTasks } from './GroupTasks'
 import { GroupInbox } from './GroupInbox'
 import { errorText } from './drafts'
+import { GroupLimitsSection } from './Limits'
 import { AnchoredPanel, AutoTextArea, Field } from './parts'
 import './bots.css'
 import { useTr } from '../../lib/use-language'
@@ -46,6 +48,8 @@ export function GroupEditorView({ group }: { group: Bot }) {
   const [saving, setSaving] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const [confirmDelete, setConfirmDelete] = useState<Bot | null>(null)
+  // Only the limits changed here: the host keeps the others as they are.
+  const [limits, setLimits] = useState<Record<string, Limit> | undefined>(undefined)
 
   const picked = members.map((id) => store.bots.get(id)).filter((b): b is Bot => !!b)
   // Bots that can still join, filtered by the search.
@@ -66,7 +70,7 @@ export function GroupEditorView({ group }: { group: Bot }) {
     setSaving(true)
     setError(null)
     store
-      .updateGroup({ id: group.id, kind: 'group', name: name.trim() || defaultName, description: about.trim(), members, pinned: current?.pinned })
+      .updateGroup({ id: group.id, kind: 'group', name: name.trim() || defaultName, description: about.trim(), members, pinned: current?.pinned, limits })
       .then(dismiss)
       .catch((e: unknown) => setError(errorText(e)))
       .finally(() => setSaving(false))
@@ -139,6 +143,7 @@ export function GroupEditorView({ group }: { group: Bot }) {
             ) : null}
           </CardSection>
           <CardSection title="Computer"><GroupActionRow title="Host storage" icon="internaldrive" onClick={() => setStorage(true)} /></CardSection>
+          {current ? <GroupLimitsSection limits={limits} saved={current} set={(key, limit) => setLimits((l) => ({ ...l, [key]: limit }))} /> : null}
           {error ? <Text size="footnote" tone="danger" className="fade-in">{error}</Text> : null}
           {current ? (
             <button className="press group-delete" onClick={() => setConfirmDelete(current)}>

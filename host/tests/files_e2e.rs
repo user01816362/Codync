@@ -1,9 +1,5 @@
 //! Generated file publication through real ACP/MCP and authenticated HTTP.
 
-#![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic, reason = "test code: a panic is the failure report")]
-
-mod common;
-
 use serde_json::{Value, json};
 use std::path::PathBuf;
 use std::process::Child;
@@ -26,10 +22,10 @@ impl Drop for Host {
 impl Host {
     async fn start() -> Self {
         let home = std::env::temp_dir().join(format!("codync-files-e2e-{}", uuid::Uuid::new_v4()));
-        std::fs::create_dir_all(&home).unwrap();
+        std::fs::create_dir_all(&home).expect("create the test folder");
         let (child, base) = common::serve(&home).await;
         let mut host = Self { child, home, base, token: String::new() };
-        std::fs::read_to_string(host.home.join("token")).unwrap().trim().clone_into(&mut host.token);
+        std::fs::read_to_string(host.home.join("token")).expect("read the file").trim().clone_into(&mut host.token);
         host
     }
 
@@ -47,10 +43,10 @@ impl Host {
             .timeout(Duration::from_mins(2))
             .send()
             .await;
-        let response = response_result.unwrap();
+        let response = response_result.expect("the request reaches the server");
         let status = response.status();
         let decoded = response.json().await;
-        let value: Value = decoded.unwrap();
+        let value: Value = decoded.expect("the response is JSON");
         assert!(status.is_success(), "{method}: {value}");
         value
     }
@@ -60,7 +56,7 @@ async fn ready(host: &Host, bot: &str, expected_files: usize) -> Vec<Value> {
     let waited = tokio::time::timeout(Duration::from_secs(30), async {
         loop {
             let history = host.call("history", json!({"botId": bot})).await;
-            let entries = history["entries"].as_array().unwrap();
+            let entries = history["entries"].as_array().expect("entries is a list");
             let files = entries.iter().filter(|e| e["data"]["files"].is_array()).count();
             if files == expected_files
                 && entries.iter().any(|e| e["data"]["text"] == "The files are ready." && e["data"]["final"] == true)
@@ -71,7 +67,7 @@ async fn ready(host: &Host, bot: &str, expected_files: usize) -> Vec<Value> {
         }
     })
     .await;
-    waited.unwrap()
+    waited.expect("eventually returned only once it was found")
 }
 
 #[tokio::test]
@@ -179,11 +175,11 @@ async fn rejected(path: &std::path::Path) {
                 && let Ok(results) = serde_json::from_slice::<Value>(&data)
             {
                 assert!(
-                    results.as_array().unwrap().iter().all(|result| result["isError"] == true
+                    results.as_array().expect("a list").iter().all(|result| result["isError"] == true
                         && result["content"][0]["text"]
                             .as_str()
-                            .unwrap()
-                            .contains("only available in the bot's own chat")),
+                            .expect("text is a string")
+                            .contains("isn't available in a routine's run or another bot's request")),
                     "{results}"
                 );
                 break;
@@ -192,22 +188,52 @@ async fn rejected(path: &std::path::Path) {
         }
     })
     .await;
-    waited.unwrap();
+    waited.expect("eventually returned only once it was found");
+}
+
+/// A bot's chat in a group shares files as in its own chat: they land in the room, signed by the bot, quoting the
+/// message they answer, and the apps read them from there.
+#[tokio::test]
+async fn a_group_chat_shares_files_in_the_room() {
+    use base64::Engine as _;
+    let host = Host::start().await;
+    let agent = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/file_agent.py");
+    let created = host.call("createBot", json!({"name":"Member", "backend":"custom", "command":common::python_agent(&agent), "connectors":[], "notify":false})).await;
+    let bot = created["bot"]["id"].as_str().unwrap();
+    let cwd = common::folder(&host.home, "Member");
+    for name in ["binary.dat", ".hidden", "empty", "report.pdf"] {
+        std::fs::write(cwd.join(name), name).unwrap();
+    }
+    let group = host.call("createBot", json!({"name":"Group", "kind":"group", "members":[bot]})).await;
+    let group = group["bot"]["id"].as_str().unwrap();
+    host.call("send", json!({"botId":group,"text":"share-files in a reply"})).await;
+    let entries = ready(&host, group, 4).await;
+    let asked = entries.iter().find(|e| e["kind"] == "user").expect("the user's message");
+    let shared: Vec<&Value> = entries.iter().filter(|e| e["data"]["files"].is_array()).collect();
+    for entry in &shared {
+        assert_eq!(entry["data"]["author"], bot, "signed by the bot: {entry}");
+        assert_eq!(entry["data"]["replyTo"]["id"], asked["id"], "quotes the message it answers: {entry}");
+    }
+    let report = shared.iter().find(|e| e["data"]["files"][0]["name"] == "report.pdf").expect("report.pdf");
+    let read = host
+        .call("readFile", json!({"entryId":report["id"],"fileId":report["data"]["files"][0]["id"],"offset":0}))
+        .await;
+    let data = base64::engine::general_purpose::STANDARD.decode(read["data"].as_str().unwrap()).unwrap();
+    assert_eq!(read["size"], data.len(), "the apps read a room's file");
+    let own = host.call("history", json!({"botId":bot})).await;
+    assert!(
+        own["entries"].as_array().unwrap().iter().all(|entry| entry["data"]["files"].is_null()),
+        "not in its own chat"
+    );
 }
 
 #[tokio::test]
-async fn groups_routines_and_delegated_turns_cannot_publish_files() {
+async fn routines_and_delegated_turns_cannot_publish_files() {
     let host = Host::start().await;
     let agent = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/file_agent.py");
     let created = host.call("createBot", json!({"name":"Recipient", "backend":"custom", "command":common::python_agent(&agent), "connectors":[], "notify":false})).await;
     let bot = created["bot"]["id"].as_str().unwrap();
     let results_path = common::folder(&host.home, "Recipient").join("file-results.json");
-    let group = host.call("createBot", json!({"name":"Group", "kind":"group", "members":[bot]})).await;
-    host.call("send", json!({"botId":group["bot"]["id"],"text":"share-files"})).await;
-    rejected(&results_path).await;
-    host.call("stop", json!({"botId":group["bot"]["id"]})).await;
-    tokio::time::sleep(Duration::from_millis(300)).await;
-    let _ = std::fs::remove_file(&results_path);
     let routine = host
         .call(
             "saveRoutine",
@@ -256,9 +282,13 @@ async fn spoken(host: &Host, bot: &str) -> Vec<Value> {
     let waited = tokio::time::timeout(Duration::from_secs(30), async {
         loop {
             let sync = common::snapshot(&host.base, &host.token).await;
-            let idle = sync["bots"].as_array().unwrap().iter().any(|b| b["id"] == bot && b["status"] == "idle");
+            let idle = sync["bots"]
+                .as_array()
+                .expect("bots is a list")
+                .iter()
+                .any(|b| b["id"] == bot && b["status"] == "idle");
             let history = host.call("history", json!({"botId": bot})).await;
-            let entries = history["entries"].as_array().unwrap();
+            let entries = history["entries"].as_array().expect("entries is a list");
             if idle && results.exists() && entries.iter().any(|e| e["data"]["voiceNote"] == true) {
                 return entries.clone();
             }
@@ -266,8 +296,8 @@ async fn spoken(host: &Host, bot: &str) -> Vec<Value> {
         }
     })
     .await;
-    let entries = waited.unwrap();
-    let results: Value = serde_json::from_slice(&std::fs::read(&results).unwrap()).unwrap();
+    let entries = waited.expect("eventually returned only once it was found");
+    let results: Value = serde_json::from_slice(&std::fs::read(&results).expect("read the file")).expect("valid JSON");
     assert_eq!(results[0]["content"][0]["text"], r#"{"sent":true}"#, "{results}");
     assert_eq!(results[1]["isError"], true, "only a voice note goes with a message: {results}");
     entries

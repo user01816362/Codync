@@ -1,5 +1,8 @@
 //! The addresses phones dial this host at, sent in the pairing link and every `hello`.
 
+use serde_json::Value;
+use std::net::IpAddr;
+use std::process::Command;
 use std::sync::LazyLock;
 
 /// The most addresses sent, best first: a phone keeps at most this many, and a longer list is cut to it.
@@ -20,6 +23,17 @@ pub fn addresses(port: u16) -> Vec<String> {
         .collect()
 }
 
+/// A Tailscale address: its CGNAT range 100.64.0.0/10 or its ULA `fd7a:115c:a1e0::/48`.
+pub fn is_tailscale(ip: IpAddr) -> bool {
+    match ip {
+        IpAddr::V4(v4) => {
+            let [a, b, ..] = v4.octets();
+            a == 100 && (64..128).contains(&b)
+        }
+        IpAddr::V6(v6) => v6.segments()[..3] == [0xfd7a, 0x115c, 0xa1e0],
+    }
+}
+
 /// This computer's own addresses that other devices can reach, best first: Tailscale, then LAN.
 pub fn interface_addresses(port: u16) -> Vec<String> {
     let tailscale_status = crate::reach::tailscale::status();
@@ -31,10 +45,8 @@ pub fn interface_addresses(port: u16) -> Vec<String> {
         if iface.is_loopback() || is_container_bridge(&iface.name) {
             continue;
         }
-        if let std::net::IpAddr::V4(ip) = iface.ip() {
-            let o = ip.octets();
-            // 100.64.0.0/10 is Tailscale's CGNAT range.
-            if o[0] == 100 && (64..128).contains(&o[1]) {
+        if let IpAddr::V4(ip) = iface.ip() {
+            if is_tailscale(IpAddr::V4(ip)) {
                 tailscale.push(format!("http://{ip}:{port}"));
             } else if ip.is_private() {
                 lan.push(ip);
@@ -59,7 +71,7 @@ pub fn public_addresses(port: u16) -> Vec<String> {
         .iter()
         .filter(|iface| !iface.is_loopback() && !is_container_bridge(&iface.name))
         .filter_map(|iface| match iface.ip() {
-            std::net::IpAddr::V4(ip) if !ip.is_private() && !ip.is_link_local() => Some(ip),
+            IpAddr::V4(ip) if !ip.is_private() && !ip.is_link_local() => Some(ip),
             _ => None,
         })
         .collect();

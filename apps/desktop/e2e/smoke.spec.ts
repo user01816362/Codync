@@ -2,6 +2,7 @@ import { test, expect } from '@playwright/test'
 import { execFileSync } from 'node:child_process'
 import type { HostSnapshot } from '../src/shared/ipc.ts'
 import { appPid, attach, sandbox, setPref } from './sandbox.ts'
+import { ACCESSIBILITY_SKIP, systemEventsAllowed } from './system-events.ts'
 
 test('the sandbox app renders and runs against its own host', async () => {
   const { browser, page } = await attach()
@@ -38,6 +39,7 @@ test('the compact sidebar opens without a render error', async () => {
 test('a headless sandbox shows no window and stays behind the other apps', async () => {
   test.skip(process.platform !== 'darwin', 'asks System Events about the app')
   test.skip(!sandbox().headless, 'the sandbox runs headed')
+  test.skip(!systemEventsAllowed(), ACCESSIBILITY_SKIP)
   const { browser, page } = await attach()
   try {
     // What a pairing ask does: headed, it shows the chat window and brings the app to the front.

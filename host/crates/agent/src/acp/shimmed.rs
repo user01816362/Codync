@@ -289,7 +289,9 @@ fn read_shim(
                 }
                 Ok(FromShim::Closed) => break,
                 Ok(FromShim::Hello(_)) => {}
-                Err(error) => tracing::debug!(%error, "ignoring a line that isn't a shim message"),
+                Err(error) => {
+                    tracing::debug!(error = format!("{error:#}"), "ignoring a line that isn't a shim message");
+                }
             }
         }
         // The agent is gone: its waiters fail as `FailureKind::Exited`.

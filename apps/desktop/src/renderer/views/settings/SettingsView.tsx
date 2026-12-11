@@ -17,6 +17,7 @@ import { StoreContext, useApp } from '../../store/context'
 import { SwitchRow } from '../bots/parts'
 import { ComputerBadge } from '../ComputerBadge'
 import { UpdateButton, useUpdates } from '../UpdateButton'
+import { appUpdateDetail } from '../../lib/host-update'
 import { ComputersView } from './ComputersView'
 import { NetworkView } from './NetworkView'
 import { errorText, isMac, thisMac } from './parts'
@@ -25,7 +26,7 @@ import { VoiceChatSettingsView } from './VoiceChatSettingsView'
 import { ComputerAccessView } from '../computer-access/ComputerAccessView'
 import { FormSheet } from '../marketplace/pieces'
 import { AnalyticsSheet } from './AnalyticsSheet'
-import { HiddenBotsSection } from './HiddenBotsSection'
+import { BotTransferSection } from './BotTransferSection'
 
 /** The chat window's settings pages. Computers, Network and Usage are each an entry of the window's rail; the rest
  * are the Settings entry's, listed in its sidebar (ChatGPT's settings layout). */
@@ -130,6 +131,7 @@ function GeneralSettings() {
   const systemLanguage = typeof navigator === 'undefined' ? 'en' : navigator.language
   const [usageIconStyle, setUsageIconStyle] = usePref(prefs.usageIconStyle)
   const [agentLogos, setAgentLogos] = usePref(prefs.agentLogos)
+  const [agentPortrait, setAgentPortrait] = usePref(prefs.agentPortrait)
   const [collaborationActivity, setCollaborationActivity] = usePref(prefs.collaborationActivity)
   const [thinkingDetails, setThinkingDetails] = usePref(prefs.thinkingDetails)
   const [voiceTap, setVoiceTap] = usePref(prefs.voiceShortcutTap)
@@ -195,6 +197,13 @@ function GeneralSettings() {
           <ChoicePicker selection={usageIconStyle} options={[{ id: 'character', label: 'Character' }, { id: 'original', label: 'Original' }]} onChange={setUsageIconStyle} />
         </ValueRow>
         <SwitchRow title="Show agent logos" detail="Marks each bot with its agent's logo when your bots use more than one agent." on={agentLogos} onChange={setAgentLogos} />
+        <ValueRow label="Agent portrait" detail="Show each bot's agent picture, or keep your icon large with the agent's logo in the corner.">
+          <ChoicePicker
+            selection={agentPortrait}
+            options={[{ id: 'original', label: 'Original picture' }, { id: 'icon', label: 'Icon with badge' }]}
+            onChange={setAgentPortrait}
+          />
+        </ValueRow>
       </CardSection>
       <CardSection
         title="Language"
@@ -272,7 +281,7 @@ function GeneralSettings() {
         />
       </CardSection>
       <PrivacySettings />
-      <HiddenBotsSection />
+      <BotTransferSection />
       {/* One row a link, as the card's other rows: the card is their fill, so they need none of their own. */}
       <CardSection title="Support">
         {([
@@ -342,6 +351,7 @@ function UsageLimitsList() {
 /** The app's update check and preferences, the same as the menu bar's Updates menu. */
 function UpdateSettings() {
   const tr = useTr()
+  const app = useApp()
   const updates = useUpdates()
   if (!updates) return null
   const footer = updates.manualInstall
@@ -354,7 +364,7 @@ function UpdateSettings() {
     <CardForm>
       <CardSection title="Codync" footer={footer}>
         {[
-          <ValueRow key="version" label="Version" detail={lastChecked}>
+          <ValueRow key="version" label="Version" detail={appUpdateDetail(updates.availableVersion, app.local?.hello?.keepsWork === true, lastChecked)}>
             <HStack as="span" gap={10}>
               <span>{window.codync.appVersion}</span>
               <UpdateButton updates={updates} />

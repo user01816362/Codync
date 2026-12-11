@@ -1,9 +1,7 @@
-//! Product analytics (`PostHog`), on unless the computer's owner turned it off
-//! (`setAnalytics`). Events name the feature that was used and never carry content:
-//! no message text, prompts, file names, paths or bot names.
-//! What is collected and why: docs/features/analytics.md.
+//! Upstream product analytics event catalog. This fork keeps capture disabled; no analytics are queued or sent.
 
 use crate::LockExt as _;
+use crate::chat::own_action::{Approved, OwnAction};
 use crate::hub::Hub;
 use crate::store::Store;
 use anyhow::Result;
@@ -13,26 +11,40 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, SystemTime};
 use tokio::sync::{mpsc, oneshot};
 
+mod dream;
 pub mod errors;
 mod event;
 mod lifecycle;
+mod link_failure;
 mod observe;
+mod refused;
 pub mod reported;
 mod session;
 mod side;
 mod turns;
 
+pub use dream::{
+    dream_failed, dream_ran, failure as failure_category, memory_edited, memory_imported, memory_tool,
+    refusal as memory_refusal,
+};
 pub use event::Event;
 pub use lifecycle::{
-    DiscoveryStage, KV_STARTED, PairedAccount, SleepOutcome, Via, cloud_sleep_asked, device_paired, discovery_failed,
-    host_started, join_from_phone_answered, phone_connected, remote_screen_finished,
+    DiscoveryStage, KV_STARTED, KeeperState, PairedAccount, PathStage, SleepOutcome, Via, cloud_keeper_checked,
+    cloud_sleep_asked, device_paired, discovery_failed, handshake_failed, host_started, join_from_phone_answered,
+    login_path_checked, phone_connected, push_trimmed, remote_screen_finished,
 };
+pub use link_failure::LinkFailure;
 pub use observe::{answered, failed, observe_call};
+pub use refused::{Refused, category};
 pub use reported::track;
-pub use side::{SideOutcome, side_answered, side_asked};
+pub use side::{SideEnd, side_answered, side_asked};
 pub use turns::{
-    Carried, Retired, Steer, TurnEnd, TurnOutcome, TurnSource, agent_command_sent, agent_fell_back, agent_retired,
-    agent_switched_by_user, context_compacted, handoff_carried, message_steered, turn_finished,
+    Carried, CompactBy, CompactionFailure, IdleStop, IdleTimer, NetworkWait, Recall, Resend, Retired, Returned, Steer,
+    StepKind, TurnEnd, TurnOutcome, TurnSource, agent_command_sent, agent_fell_back, agent_retired, agent_returned,
+    agent_server_started, agent_skills_remarked, agent_switched_by_user, chat_model_picked, context_compacted,
+    context_compaction_failed, fallback_flapped, handoff_carried, memory_notice, message_steered, model_fell_back,
+    network_wait, opencode_logins_imported, plugin_skills_checked, queued_message_recalled, resend, skill_command_sent,
+    stop_forced, thread_phase_invalid, turn_finished,
 };
 
 const KV_ENABLED: &str = "analytics_enabled";
@@ -62,6 +74,14 @@ pub enum NetworkStage {
     Ceiling,
     /// A network saved before the `auto` default couldn't keep the computers already in it at `allow`.
     Migrate,
+    /// *Add to the network* for a cloud computer: the sealed invite didn't go, or the cloud computer couldn't open
+    /// or use it (`remote::network_invites`).
+    CloudInvite,
+}
+
+/// A cloud computer joined a network with the sealed invite another computer of the account sent it.
+pub fn network_joined_by_cloud(hub: &Hub) {
+    capture(hub, Event::NetworkJoined, Map::from_iter([("via".into(), "cloud".into())]));
 }
 
 /// Reports a network step that failed; never the error's text, a name or an address.
@@ -73,11 +93,12 @@ pub fn network_failed(hub: &Hub, stage: NetworkStage) {
         NetworkStage::Receive => "receive",
         NetworkStage::Ceiling => "ceiling",
         NetworkStage::Migrate => "migrate",
+        NetworkStage::CloudInvite => "cloud_invite",
     };
     capture(hub, Event::NetworkFailed, Map::from_iter([("stage".into(), stage.into())]));
 }
 
-/// Where a bot's Approvals didn't reach one of its sessions (`approvals_sync_failed`'s `stage`).
+/// Where a bot's mode didn't reach one of its sessions (`approvals_sync_failed`'s `stage`).
 #[derive(Clone, Copy, Debug)]
 pub enum ApprovalsStage {
     /// At host start a thread wasn't approved as its bot is (a change the last process didn't pass on); fixed then.
@@ -86,16 +107,37 @@ pub enum ApprovalsStage {
     Save,
     /// A running turn's agent didn't switch to the new mode; it is switched again before its next turn.
     Switch,
+    /// A bot's stored mode was an agent's that its new agent lacks, and it was rewritten to the stand-in it runs in, so
+    /// every client shows the mode in effect.
+    StandIn,
 }
 
-/// Reports a bot's Approvals that didn't reach one of its sessions; never a name or the error's text.
+/// Reports a bot's mode that didn't reach one of its sessions; never a name or the error's text.
 pub fn approvals_sync_failed(hub: &Hub, stage: ApprovalsStage) {
     let stage = match stage {
         ApprovalsStage::Stale => "stale",
         ApprovalsStage::Save => "save",
         ApprovalsStage::Switch => "switch",
+        ApprovalsStage::StandIn => "stand_in",
     };
     capture(hub, Event::ApprovalsSyncFailed, Map::from_iter([("stage".into(), stage.into())]));
+}
+
+/// Reports how one of Codync's own actions was approved, with whether the bot's mode asks nothing (`free`): a card
+/// with `free` and no ceiling would be the bug where Bypass permissions still asked for a dev server.
+pub fn own_action_approval(hub: &Hub, action: OwnAction, how: Approved) {
+    let free = how != Approved::Card;
+    let action = match action {
+        OwnAction::DevServer => "dev_server",
+        OwnAction::Team => "team",
+    };
+    let how = match how {
+        Approved::Mode => "mode",
+        Approved::Card => "card",
+        Approved::Ceiling => "ceiling",
+    };
+    let props = [("action".into(), action.into()), ("how".into(), how.into()), ("free".into(), free.into())];
+    capture(hub, Event::OwnActionApproval, Map::from_iter(props));
 }
 
 /// What a coding agent's session did with its Network mailbox.
@@ -193,9 +235,19 @@ pub enum ToolCaller {
     Session,
 }
 
+/// How a Codync tool call ended (`assistant_tool`'s `outcome`).
+#[derive(Clone, Copy)]
+pub enum ToolOutcome {
+    Ok,
+    Failed,
+    /// Refused because the Codync cloud didn't name the assistant app: the cloud runs older code than this host
+    /// (issue #741, a host release that reached computers before its cloud was deployed).
+    OldCloud,
+}
+
 /// A cloud assistant's or session's tool call: the tool when it is one of Codync's (`unknown` else), who called,
-/// and `ok` or `failed`. Tracks `read_replies` against `check_inbox` for its removal.
-pub fn assistant_tool(hub: &Hub, caller: ToolCaller, tool: &str, ok: bool) {
+/// and how it ended. Tracks `read_replies` against `check_inbox` for its removal.
+pub fn assistant_tool(hub: &Hub, caller: ToolCaller, tool: &str, outcome: ToolOutcome) {
     let known =
         crate::chat::team::assistant::tools().as_array().is_some_and(|tools| tools.iter().any(|t| t["name"] == tool));
     let caller = match caller {
@@ -205,7 +257,15 @@ pub fn assistant_tool(hub: &Hub, caller: ToolCaller, tool: &str, ok: bool) {
     let p = Map::from_iter([
         ("tool".into(), (if known { tool } else { "unknown" }).into()),
         ("caller".into(), caller.into()),
-        ("outcome".into(), (if ok { "ok" } else { "failed" }).into()),
+        (
+            "outcome".into(),
+            match outcome {
+                ToolOutcome::Ok => "ok",
+                ToolOutcome::Failed => "failed",
+                ToolOutcome::OldCloud => "old_cloud",
+            }
+            .into(),
+        ),
     ]);
     capture(hub, Event::AssistantTool, p);
 }
@@ -424,8 +484,35 @@ async fn send(batch: &[Value]) -> bool {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
+
+    /// The events `report` queued on a throwaway host.
+    pub(crate) fn queued(report: impl FnOnce(&Hub)) -> Vec<Value> {
+        let dir = std::env::temp_dir().join(format!("codync-analytics-event-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let store = Store::open(std::path::Path::new(":memory:")).unwrap();
+        let identity = crate::remote::identity::Identity::load_or_create(&dir).unwrap();
+        let hub = Hub::new(store, "h".into(), identity, "t".into(), 0);
+        // Event-shape tests opt in locally; production always leaves this false in this fork.
+        use crate::LockExt as _;
+        *hub.analytics.enabled.locked() = true;
+        report(&hub);
+        let sent = drained(&hub);
+        std::fs::remove_dir_all(&dir).unwrap();
+        sent
+    }
+
+    /// The events `hub` queued so far; once per hub (the queue is taken).
+    pub(crate) fn drained(hub: &Hub) -> Vec<Value> {
+        use crate::LockExt as _;
+        let mut rx = hub.analytics.rx.locked().take().unwrap();
+        let mut sent = Vec::new();
+        while let Ok(Msg::Event(event)) = rx.try_recv() {
+            sent.push(event);
+        }
+        sent
+    }
 
     #[test]
     fn telemetry_is_always_off_in_this_fork() {

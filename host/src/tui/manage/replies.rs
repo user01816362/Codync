@@ -3,9 +3,10 @@
 use serde_json::{Value, json};
 use std::time::{Duration, Instant};
 
-use super::super::app::{After, AgentModel, App, Entry, ModelKey, Overlay, Toggle, rename_fold};
+use super::super::app::{After, AgentModel, App, BotWork, Entry, ModelKey, Overlay, Toggle, rename_fold};
 use super::super::l10n::tr;
-use super::{Market, MemoryMode, Reply, Shell, Submit, open_browser, s};
+use super::{Market, MemoryMode, Reply, Shell, open_browser, s};
+use crate::analytics::reported::{ConnectFailure, ConnectOutcome, ConnectorFrom, Reported};
 
 impl App {
     pub(in crate::tui) fn on_sheet_reply(&mut self, r: Reply, res: Result<Value, String>) {
@@ -57,6 +58,10 @@ impl App {
                     }
                 }
             }
+            Reply::MemoryEdited(bot) => self.memory_edited(&bot, &v),
+            Reply::MemoryNote(bot) => self.memory_note_fetched(&bot, &v),
+            Reply::MemoryImportSources(bot) => self.import_sources(&bot, &v),
+            Reply::MemoryImported(bot) => self.memory_imported(&bot, &v),
             Reply::SkillDetails(id) => {
                 for o in &mut self.overlays {
                     if let Overlay::Skill(s) = o
@@ -70,6 +75,7 @@ impl App {
                 self.call_entries.insert(call, entries_of(&v));
             }
             Reply::ThreadEntries(thread) => self.thread_fetched(&thread, Ok(&v)),
+            Reply::Plan(task) => self.plan_read(&task, Ok(&v)),
             Reply::ThreadSent(task) => self.thread_sent(&task, Ok(())),
             Reply::DevServerLogs(id) => {
                 let text = v["text"].as_str().unwrap_or_default().to_owned();
@@ -89,17 +95,17 @@ impl App {
             Reply::Workflow(reply) => self.workflow_reply(reply, &v),
             Reply::Routines(bot) => {
                 if v["routines"].is_array() {
-                    let (work, max_threads) = self.bots.get(&bot).map_or((&[][..], None), |b| (&b.work, b.max_threads));
+                    let w = BotWork::of(self.bots.get(&bot));
                     for o in &mut self.overlays {
                         if let Overlay::Details(l) = o
                             && l.bot == bot
                         {
                             // Follow-ups come and go with no key pressed: the cursor stays on the row it picked.
-                            let picked = l.picked(work, max_threads).map(|row| row.id().to_owned());
+                            let picked = l.picked(w).map(|row| row.id().to_owned());
                             l.routines = Some(v["routines"].as_array().cloned().unwrap_or_default());
                             l.follow_ups = v["followUps"].as_array().cloned().unwrap_or_default();
                             l.runs = v["runs"].as_array().cloned().unwrap_or_default();
-                            l.keep_cursor(picked.as_deref(), work, max_threads);
+                            l.keep_cursor(picked.as_deref(), w);
                         }
                     }
                 } else {
@@ -131,6 +137,17 @@ impl App {
                     {
                         gear.lists = Some(lists.clone());
                         gear.failed = false;
+                    }
+                }
+            }
+            Reply::Mcp(backend, login, ask_id) => {
+                for overlay in &mut self.overlays {
+                    if let Overlay::Gear(gear) = overlay
+                        && gear.backend == backend
+                        && gear.login() == login.as_deref()
+                        && gear.ask_id == ask_id
+                    {
+                        gear.mcp = super::Mcp::parse(&v);
                     }
                 }
             }
@@ -215,22 +232,10 @@ impl App {
                 self.shell =
                     Some(Shell { id: id.to_owned(), input, backend, login_profile, install, exited: None, out });
             }
-            Reply::FieldsSaved => {
-                if let Some(i) = self.overlays.iter().rposition(|o| matches!(o, Overlay::Fields(_))) {
-                    self.overlays.truncate(i);
-                }
-                // A renamed login profile comes back with the agents.
-                if let Some(agents) = v["backends"].as_array() {
-                    self.backends.clone_from(agents);
-                }
-                if let Some(Overlay::Agent(a)) = self.overlays.last_mut()
-                    && v.get("signedIn").is_some()
-                {
-                    a.auth = Some(v);
-                    a.busy = false;
-                }
-                self.flash("Saved");
-                self.refresh_sheets();
+            Reply::FieldsSaved => self.fields_saved(v, "Saved"),
+            Reply::ConnectorInstalled => {
+                self.connect_finished(ConnectOutcome::Connected, None);
+                self.fields_saved(v, "Connected");
             }
             Reply::ThreadRenamed { bot, task, title } => {
                 self.retitle_older(&bot, &task, &title);
@@ -308,6 +313,30 @@ impl App {
         self.models.insert(key, Some(list));
     }
 
+    /// A Fields sheet's call went through: the sheet closes and `note` flashes.
+    fn fields_saved(&mut self, v: Value, note: &str) {
+        if let Some(i) = self.overlays.iter().rposition(|o| matches!(o, Overlay::Fields(_))) {
+            self.overlays.truncate(i);
+        }
+        // A renamed login profile comes back with the agents.
+        if let Some(agents) = v["backends"].as_array() {
+            self.backends.clone_from(agents);
+        }
+        if let Some(Overlay::Agent(a)) = self.overlays.last_mut()
+            && v.get("signedIn").is_some()
+        {
+            a.auth = Some(v);
+            a.busy = false;
+        }
+        self.flash(note);
+        self.refresh_sheets();
+    }
+
+    /// `connector_connect_finished` for a connector form's Connect (the terminal UI has only the Extensions one).
+    fn connect_finished(&mut self, outcome: ConnectOutcome, error: Option<ConnectFailure>) {
+        self.track(Reported::ConnectorConnectFinished { from: ConnectorFrom::Extensions, outcome, error });
+    }
+
     fn sheet_error(&mut self, r: &Reply, e: String) {
         match r {
             Reply::DepartmentSaved { request_id } => {
@@ -336,6 +365,10 @@ impl App {
                     f.saving = false;
                     f.error = Some(e);
                 }
+            }
+            Reply::ConnectorInstalled => {
+                self.connect_finished(ConnectOutcome::Failed, Some(ConnectFailure::Install));
+                self.sheet_error(&Reply::FieldsSaved, e);
             }
             Reply::FieldsSaved | Reply::SectionRenamed { .. } | Reply::ThreadRenamed { .. } => {
                 match self.overlays.last_mut() {
@@ -382,6 +415,7 @@ impl App {
                 self.flash(&e);
             }
             Reply::ThreadEntries(thread) => self.thread_fetched(thread, Err(e)),
+            Reply::Plan(task) => self.plan_read(task, Err(&e)),
             Reply::ThreadSent(task) => self.thread_sent(task, Err(e)),
             Reply::DevServerLogs(id) => self.dev_server_logs(id, Err(e)),
             Reply::BotChat { bot, peer } => {
@@ -430,7 +464,24 @@ impl App {
                 }
                 self.flash(&e);
             }
+            Reply::Mcp(backend, login, ask_id) => {
+                for o in &mut self.overlays {
+                    if let Overlay::Gear(gear) = o
+                        && gear.backend == *backend
+                        && gear.login() == login.as_deref()
+                        && gear.ask_id == *ask_id
+                    {
+                        gear.mcp = super::Mcp::Failed;
+                    }
+                }
+            }
             Reply::Workflow(reply) => self.workflow_failed(reply, &e),
+            Reply::MemoryEdited(_)
+            | Reply::MemoryNote(_)
+            | Reply::MemoryImportSources(_)
+            | Reply::MemoryImported(_) => {
+                self.memory_edit_failed(e);
+            }
             Reply::Memory(_) | Reply::MemorySaved(_) | Reply::MemoryFile(_) | Reply::Routines(_) => {
                 for o in &mut self.overlays {
                     match o {

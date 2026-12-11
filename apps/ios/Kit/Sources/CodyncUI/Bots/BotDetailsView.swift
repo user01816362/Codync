@@ -58,11 +58,12 @@ struct BotDetailsView: View {
     private var bot: Bot? { model.bots[botId] }
 
     var body: some View {
-        NavigationStack {
-            pages
-                .hidesSystemNavigationBar()
-                .navigationDestination(item: $thread) { ThreadChatView(botId: botId, task: $0, showsDetails: false) }
-        }
+        // In the stack `.codyncSheet` gives it.
+        pages
+            .toolbar { actions }
+            .navigationBarTitleDisplayMode(.inline)
+            .showsSystemBar()
+            .navigationDestination(item: $thread) { ThreadChatView(botId: botId, task: $0, showsDetails: false) }
         // What the computer refused here (a message to a thread, a row's action) shows over this sheet, not under it
         // at the root, where the same error clears with this one.
         .codyncDialog("Something went wrong", isPresented: Binding(
@@ -87,6 +88,7 @@ struct BotDetailsView: View {
         .scrollDismissesKeyboard(.interactively)
         .background(Palette.background)
         .overlay(alignment: .topTrailing) { actions }
+        .tracked(.screenViewed(.botDetails))
         .task(id: botId) { draft = bot.map(BotDraft.init) }
         // A change made elsewhere (a bot that manages the team, another device) replaces each field not edited here.
         .onChange(of: bot.map(BotDraft.init)) { base, fresh in
@@ -100,31 +102,14 @@ struct BotDetailsView: View {
         .codyncSheet(item: $template) { BotTemplateView(draft: $0.draft) }
     }
 
-    private var actions: some View {
-        HStack(spacing: 8) {
-            if let bot {
-                cornerButton("Create template", "square.and.arrow.up") { template = EditorRequest(BotDraft(bot)) }
+    /// The system bar's corner buttons: Close, and Create template for a bot.
+    @ToolbarContentBuilder private var actions: some ToolbarContent {
+        ModalCloseItem("Close details") { dismiss() }
+        if let bot {
+            ToolbarItem(placement: .topBarTrailing) {
+                Button(L10n.tr("Create template"), systemImage: "square.and.arrow.up") { template = EditorRequest(BotDraft(bot)) }
             }
-            cornerButton("Close details", "xmark") { dismiss() }
         }
-        .padding(.top, 14)
-        .padding(.trailing, 14)
-    }
-
-    /// Grok Bot's corner buttons: the page color, ringed by a soft shadow.
-    private func cornerButton(_ title: String, _ symbol: String, action: @escaping () -> Void) -> some View {
-        Button(action: action) {
-            Image(systemName: symbol)
-                .font(.system(size: 15, weight: .medium))
-                .foregroundStyle(Palette.text)
-                .frame(width: 36, height: 36)
-                .background(Palette.background, in: Circle())
-                .shadow(color: .black.opacity(0.12), radius: 0.5)
-                .shadow(color: .black.opacity(0.04), radius: 2, y: 1)
-        }
-        .buttonStyle(.plain)
-        .accessibilityLabel(L10n.tr(title))
-        .help(L10n.tr(title))
     }
 
     /// The bot's avatar and name, and what runs it.
@@ -193,7 +178,7 @@ struct BotDetailsView: View {
             try? await Task.sleep(for: .milliseconds(600))
             guard !Task.isCancelled else { return }
             do {
-                _ = try await model.save(draft.normalized)
+                _ = try await model.save(draft.normalized(saved: bot))
                 saveError = nil
             } catch {
                 if presence.shown { saveError = error.localizedDescription } else { model.lastError = error.localizedDescription }

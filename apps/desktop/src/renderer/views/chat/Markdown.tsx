@@ -1,8 +1,10 @@
+import { memo, useContext, type ReactNode } from 'react'
+import { isWebLink } from '@shared/links'
+import { parseMarkdown, type Block } from './markdown-blocks.ts'
 import { hasInlineMath } from './inline-math'
 import { RichContentPreview } from './RichContentPreview'
-import { memo, useContext, type ReactNode } from 'react'
-import { parseMarkdown, type Block } from './markdown-blocks.ts'
-import { inlinePattern, unescapeInline } from './markdown-inline.ts'
+import { boldMarkerBesideCode, parseInline, unescapeInline, type Inline } from './markdown-inline.ts'
+import { openLink, reportMarkdownMarker } from '../../store/analytics'
 import { Hairline } from '../../components/Controls'
 import { HStack, VStack } from '../../components/Stack'
 import { Text } from '../../components/Text'
@@ -13,39 +15,41 @@ import './markdown.css'
 // The Mac's Markdown for messages: the blocks from `markdown-blocks.ts`, with inline styling like
 // `AttributedString(markdown:)`.
 
-/** Inline Markdown: `code` (tinted), **bold**, *italic*, ~~strike~~, [links](url). */
+/** Inline Markdown (`markdown-inline.ts`): `code` (tinted), **bold**, *italic*, ~~strike~~, [links](url) when they open on
+ * the web or in mail. */
 export function inline(text: string, key = 'i', open?: ((path: string) => void) | null): ReactNode[] {
-  return emphasis(text, key, open)
+  const pieces = parseInline(text)
+  if (boldMarkerBesideCode(pieces)) reportMarkdownMarker()
+  return pieces.map((piece, i) => draw(piece, `${key}${i}`, open))
 }
 
-function emphasis(text: string, key: string, open?: ((path: string) => void) | null): ReactNode[] {
-  const out: ReactNode[] = []
-  let rest = text
-  let n = 0
-  while (rest) {
-    const m = inlinePattern.exec(rest)
-    if (!m) {
-      out.push(unescapeInline(rest))
-      break
-    }
-    if (m.index > 0) out.push(unescapeInline(rest.slice(0, m.index)))
-    const k = `${key}${n++}`
-    if (m[8] !== undefined) {
-      out.push(<code key={k} dir="ltr" className="md-code-span">{m[8]}</code>)
-    } else if (m[1] !== undefined) {
-      const url = m[2]!
+function draw(piece: Inline, key: string, open?: ((path: string) => void) | null): ReactNode {
+  if (typeof piece === 'string') return unescapeInline(piece)
+  if (piece.kind === 'code') return <code key={key} dir="ltr" className="md-code-span">{piece.text}</code>
+  const children = piece.children.map((child, i) => draw(child, `${key}-${i}`, open))
+  switch (piece.kind) {
+    case 'strong':
+      return <strong key={key} className="md-strong">{children}</strong>
+    case 'em':
+      return <em key={key}>{children}</em>
+    case 'strike':
+      return <s key={key}>{children}</s>
+    case 'link': {
+      const url = piece.url
       const path = workspacePath(url)
-      out.push(
-        <a key={k} dir="auto" href={url} title={url} className="md-link" onClick={(e) => { e.preventDefault(); if (path !== null && open) open(path); else if (path === null) window.codync.app.openExternal(url) }}>
-          {emphasis(m[1], `${k}-`, open)}
-        </a>,
-      )
-    } else if (m[3] !== undefined || m[4] !== undefined) out.push(<strong key={k} className="md-strong">{emphasis(m[3] ?? m[4]!, `${k}-`, open)}</strong>)
-    else if (m[5] !== undefined) out.push(<s key={k}>{emphasis(m[5], `${k}-`, open)}</s>)
-    else out.push(<em key={k}>{emphasis(m[6] ?? m[7]!, `${k}-`, open)}</em>)
-    rest = rest.slice(m.index + m[0].length)
+      if (path !== null && open) {
+        return <a key={key} href={url} title={url} className="md-link" onClick={(e) => { e.preventDefault(); open(path) }}>
+          {children}
+        </a>
+      }
+      // Web and mail links open externally. Unsupported schemes and local paths without a preview stay plain text.
+      return isWebLink(url) ? (
+        <a key={key} href={url} title={url} className="md-link" onClick={(e) => { e.preventDefault(); openLink(url, 'markdown') }}>
+          {children}
+        </a>
+      ) : <span key={key}>{children}</span>
+    }
   }
-  return out
 }
 
 const MarkdownBlock = memo(function MarkdownBlock({ block, literalFences, inlineMath = false }: { block: Block; literalFences?: boolean; inlineMath?: boolean }) {

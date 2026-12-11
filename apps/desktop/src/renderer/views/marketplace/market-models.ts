@@ -86,6 +86,8 @@ export interface InstallOption {
   kind: string
   label: string
   inputs: MarketInput[]
+  /** The runtime it needs that this computer hasn't got (`docker`, `npx`…): it can't be added this way. */
+  missing?: string | null
 }
 
 export interface MarketConnector {
@@ -94,7 +96,6 @@ export interface MarketConnector {
   description?: string | null
   version?: string | null
   website?: string | null
-  installed: boolean
   options: InstallOption[]
 }
 
@@ -109,10 +110,15 @@ export interface InstalledSkill {
 export interface MarketSkill {
   /** Folder name in anthropics/skills. */
   source: string
+  /** The id the host installs it under (absent from hosts before 2.56.2). */
+  installedId?: string
   name: string
   description: string
-  installed: boolean
 }
+
+/** The id a catalog skill has once installed: the host's, or its lowercased folder from a host before 2.56.2. */
+export const installedSkillId = (skill: Pick<MarketSkill, 'source' | 'installedId'>) =>
+  skill.installedId ?? skill.source.toLowerCase()
 
 export interface ConnectionRequest {
   toolkit?: string | null
@@ -258,10 +264,11 @@ export const replacePage = <T>(items: T[], id: (t: T) => string) => appendPage(e
 
 export type ExtensionSection = 'agents' | 'logins' | 'connectors' | 'skills'
 
-/** Where Extensions opens: a tab, and on Login profiles the agent to scroll to. */
+/** Where Extensions opens: a tab, and on Login profiles the agent (and optionally its bot's login profile) to focus. */
 export interface ExtensionFocus {
   section: ExtensionSection
   agent?: string
+  loginProfile?: string | null
 }
 
 /** Each section with the line saying where its items come from. */

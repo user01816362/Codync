@@ -4,7 +4,7 @@ use std::collections::HashMap;
 
 use serde_json::{Value, json};
 
-use super::{After, App, Bot, Dir, Entry, Focus, Kind, Msg, Overlay, Status, merge_toggles};
+use super::{After, App, Bot, BotWork, Dir, Entry, Focus, Kind, Msg, Overlay, Status, merge_toggles};
 
 /// An entry the mirror doesn't hold, below the floor its bot's loaded chat had when this
 /// connection began: `seq` grows with insertion, so it predates the window and only arrived because
@@ -141,6 +141,7 @@ impl App {
                 }
             }
             Some("autoOrder") => self.auto_order = v["enabled"].as_bool(),
+            Some("autoResend") => self.auto_resend = v["enabled"].as_bool(),
             Some("threadKeepDays") => {
                 self.thread_keep_days = super::thread_keep::days(&v["days"]);
                 self.relist_older();
@@ -201,6 +202,8 @@ impl App {
             self.floors.remove(id);
             self.drafts.remove(id);
             self.files.remove(id);
+            self.uploaded.remove(id);
+            self.recalled_text.remove(id);
             if self.selected.as_deref() == Some(id) {
                 self.close_find();
                 self.selected = None;
@@ -229,17 +232,17 @@ impl App {
         let Some(old) = old else { return };
         self.threads_ended(&old.work, &new.work);
         self.follow_threads(&new.id);
-        self.keep_details_cursor(&new.id, (&old.work, old.max_threads));
+        self.keep_details_cursor(&new.id, BotWork::of(Some(&old)));
         let watching = self.selected.as_deref() == Some(new.id.as_str()) && self.chat_visible() && self.term_focused;
         // A member's turn in a group is the group's: it alone says done / needs you.
         if !new.notify || watching || old.away().is_some() || new.away().is_some() {
             return;
         }
-        if new.status == Status::NeedsInput && old.status != Status::NeedsInput {
+        if new.status == Status::NeedsYou && old.status != Status::NeedsYou {
             self.toast(format!("{} needs you", new.name), true);
         } else if old.status == Status::Working && new.status == Status::Idle {
             self.toast(format!("{} is done", new.name), false);
-        } else if old.status != Status::Error && new.status == Status::Error {
+        } else if old.status != Status::Failed && new.status == Status::Failed {
             self.toast(format!("{} hit an error", new.name), true);
         }
     }
@@ -288,6 +291,10 @@ impl App {
             self.usage_order_answered(to, r);
             return;
         }
+        if let After::ProjectSettings { bot, before } = after {
+            self.project_settings_answered(&bot, before, r);
+            return;
+        }
         if matches!(after, After::Pairing | After::Cloud | After::PairingRequests | After::PairingDecided) {
             self.pair_reply(&after, r);
             return;
@@ -297,6 +304,12 @@ impl App {
             Err(e) => {
                 match after {
                     After::Hello => self.error = Some(e),
+                    After::Recalled(to) => {
+                        if let Some(id) = to["entryId"].as_str() {
+                            self.answering.remove(id);
+                        }
+                        self.flash(&e);
+                    }
                     After::Tracked | After::ThreadPr { .. } => {}
                     After::History(id) => {
                         self.history_busy.remove(&id);
@@ -333,6 +346,8 @@ impl App {
         };
         match after {
             After::ThreadPr { thread, asked } => self.thread_pr_answered(&thread, asked, &v),
+            After::Rewound(bot) => self.rewound(&bot, &v),
+            After::Recalled(to) => self.recalled(&to, &v),
             After::Nothing
             | After::Read(_)
             | After::Tracked
@@ -341,6 +356,7 @@ impl App {
             | After::Network(_)
             | After::Mcp(_)
             | After::UsageOrder(_)
+            | After::ProjectSettings { .. }
             | After::Sent(_)
             | After::Edited(_)
             | After::Connection(_, _)
@@ -362,6 +378,7 @@ impl App {
                 self.backends = v["backends"].as_array().cloned().unwrap_or_default();
                 self.analytics_hello(&v);
                 self.auto_order = v["autoOrder"].as_bool();
+                self.auto_resend = v["autoResend"].as_bool();
                 self.thread_keep_days = super::thread_keep::days(&v["threadKeepDays"]);
                 self.workflows = v["workflows"].as_bool().unwrap_or(false);
                 self.credentials_reset = v["credentialsReset"].as_bool().unwrap_or(false);
@@ -370,6 +387,8 @@ impl App {
                 self.worktree_fill = v["worktreeFill"] == true;
                 self.unlimited_threads = v["unlimitedThreads"] == true;
                 self.rename_threads = v["renameThreads"] == true;
+                self.plan_threads = v["planThreads"] == true;
+                self.keeps_work = v["keepsWork"] == true;
                 self.screen = v["screen"].clone();
                 // A thread's entries aren't in a connection's catch-up: the open transcripts ask for what they
                 // missed, now that the host's version says which name `threadEntries` goes by.
@@ -377,6 +396,7 @@ impl App {
             }
             After::Analytics => self.analytics_set(&v),
             After::AutoOrder => self.auto_order_set(&v),
+            After::AutoResend => self.auto_resend_set(&v),
             After::ThreadKeep => self.thread_keep_set(&v),
             After::CredentialsReset => {
                 self.backends = v["backends"].as_array().cloned().unwrap_or_default();
@@ -387,6 +407,9 @@ impl App {
                 self.flash("Agents refreshed");
             }
             After::Update => match v["state"]["availableVersion"].as_str() {
+                Some(version) if self.keeps_work => self.flash(&format!(
+                    "Version {version} is available: run codync-host update. Bots and threads won't be interrupted."
+                )),
                 Some(version) => self.flash(&format!("Version {version} is available: run codync-host update")),
                 None => self.flash("The host is up to date."),
             },
@@ -498,6 +521,8 @@ impl App {
                 {
                     self.drafts.remove(key);
                     self.files.remove(key);
+                    self.uploaded.remove(key);
+                    self.recalled_text.remove(key);
                     self.pasted.remove(key);
                 }
                 self.sends.remove(key);

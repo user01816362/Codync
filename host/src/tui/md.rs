@@ -156,6 +156,10 @@ fn link_label(chars: &[char]) -> String {
     label
 }
 
+/// Whether a Markdown link opens anywhere (web or mail): a path on the computer opens nowhere (#779).
+fn is_web_link(dest: &str) -> bool {
+    ["http:", "https:", "mailto:"].iter().any(|p| dest.get(..p.len()).is_some_and(|head| head.eq_ignore_ascii_case(p)))
+}
 /// Inline Markdown: `code`, **bold**, *italic* / _italic_, [text](url).
 pub fn inline(text: &str, base: Style) -> Vec<Span<'static>> {
     let t = theme();
@@ -202,8 +206,15 @@ pub fn inline(text: &str, base: Style) -> Vec<Span<'static>> {
             continue;
         }
         let word_edge = |j: usize| j == 0 || !chars[j - 1].is_alphanumeric();
+        // A `*` closes italic only with no space just before it, so `*.js and *.ts` stay as they are.
+        let star_closes = |j: usize| j > 0 && !chars[j - 1].is_whitespace();
+        let closes_later = if c == '*' {
+            (i + 1..chars.len()).any(|j| chars[j] == '*' && star_closes(j))
+        } else {
+            chars[i + 1..].contains(&c)
+        };
         if (c == '*' || (c == '_' && word_edge(i)) || (c == '_' && italic))
-            && (italic || chars[i + 1..].contains(&c))
+            && (if italic { c != '*' || star_closes(i) } else { closes_later })
             && chars.get(i + 1).is_some_and(|n| !n.is_whitespace() || italic)
         {
             flush(&mut run, &mut out, style(bold, italic));
@@ -219,7 +230,9 @@ pub fn inline(text: &str, base: Style) -> Vec<Span<'static>> {
         {
             flush(&mut run, &mut out, style(bold, italic));
             let label = link_label(&chars[i + 1..close]);
-            out.push(Span::styled(label, style(bold, italic).add_modifier(Modifier::UNDERLINED)));
+            let dest: String = chars[close + 2..end].iter().collect();
+            let s = style(bold, italic);
+            out.push(Span::styled(label, if is_web_link(&dest) { s.add_modifier(Modifier::UNDERLINED) } else { s }));
             i = end + 1;
             continue;
         }
@@ -347,20 +360,28 @@ mod tests {
     #[test]
     fn inline_escaped_punctuation_stays_literal() {
         let spans = inline(r"a \* b \[x\] \\ c", Style::default());
-        assert_eq!(spans.iter().map(|s| s.content.as_ref()).collect::<String>(), "a * b [x] \\ c");
+        assert_eq!(spans.iter().map(|s| s.content.as_ref()).collect::<String>(), "a * b [x] \ c");
         let spans = inline(r"[A \[source\]](https://example.com)", Style::default());
         assert_eq!(spans.iter().map(|s| s.content.as_ref()).collect::<String>(), "A [source]");
     }
 
     #[test]
     fn fenced_code_preserves_nested_fences_and_indentation() {
-        let lines = render("    ````md\n    ```js\n    x\n    ```\n    ````\nafter", 30, 0);
+        let lines = render("    ````md
+    ```js
+    x
+    ```
+    ````
+after", 30, 0);
         let content = text(&lines);
         assert_eq!(content[0].trim(), "```js");
         assert_eq!(content[1].trim(), "x");
         assert_eq!(content[2].trim(), "```");
         assert_eq!(content[3], "after");
-        let tilde = text(&render("~~~python\nx\n```\n~~~", 30, 0));
+        let tilde = text(&render("~~~python
+x
+```
+~~~", 30, 0));
         assert_eq!(tilde.len(), 2);
         assert_eq!(tilde[1].trim(), "```");
     }
@@ -369,11 +390,29 @@ mod tests {
     fn long_code_wraps_without_losing_source_or_indentation() {
         assert_eq!(code_lines("  let x = 123456;", 5).concat(), "  let x = 123456;");
         assert_eq!(code_lines("你好a", 2), ["你", "好", "a"]);
-        let lines = text(&render("```\nabcdefgh\n```", 6, 0));
+        let lines = text(&render("```
+abcdefgh
+```", 6, 0));
         assert_eq!(lines, [" abcd ", " efgh "]);
     }
 
     #[test]
+    fn a_star_after_a_space_is_no_italic() {
+        let parts = |text| inline(text, Style::default()).iter().map(|s| s.content.to_string()).collect::<Vec<_>>();
+        assert_eq!(parts("*.js and *.ts"), ["*.js and *.ts"]);
+        assert_eq!(parts("an *italic* word"), ["an ", "italic", " word"]);
+    }
+
+    #[test]
+    fn only_web_and_mail_links_are_underlined() {
+        let s = inline("[web](HTTPS://codync.dev) [mail](mailto:a@b.c) [report](/Users/me/report.md)", Style::default());
+        let underlined: Vec<&str> = s.iter()
+            .filter(|s| s.style.add_modifier.contains(Modifier::UNDERLINED))
+            .map(|s| s.content.as_ref()).collect();
+        assert_eq!(underlined, ["web", "mail"]);
+        assert!(s.iter().any(|s| s.content == "report"));
+    }
+
     fn truncates_by_width() {
         assert_eq!(truncate("abcdef", 4), "abc…");
         assert_eq!(truncate("你好世界", 5), "你好…");

@@ -2,7 +2,6 @@
 //! class every tool is declared under (in [`class`], the one table), and the check every call passes before its
 //! handler runs ([`admit`]), at the level the access rules give the caller (`crate::access`).
 
-use crate::store::Permission;
 use codync_network::Access;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -20,16 +19,10 @@ impl Level {
         }
     }
 
-    /// How a thread at this level is approved: Ask, else requests are approved by themselves (under a ceiling below
-    /// Allow, which approves nothing by itself).
-    pub fn permission(self) -> Permission {
-        if self >= Self::Auto { Permission::Auto } else { Permission::Ask }
-    }
-
-    /// What a thread the user set up themselves (`permission`, the agent's own `mode`) is to these levels: only an
-    /// asking thread in the agent's default mode is Ask; one that approves by itself or picks a mode is Allow.
-    pub fn of_setup(permission: Permission, mode: Option<&str>) -> Self {
-        if permission == Permission::Ask && mode.is_none() { Self::Ask } else { Self::Allow }
+    /// What a thread the user set up themselves (the agent's `mode`) is to these levels: one in the agent's default
+    /// mode is Ask; one in a mode picked for it is Allow.
+    pub fn of_setup(mode: Option<&str>) -> Self {
+        if mode.is_none() { Self::Ask } else { Self::Allow }
     }
 }
 
@@ -67,7 +60,8 @@ pub fn declared(tool: &str, args: &Value) -> Option<(Class, Option<Scope>)> {
     use {Class as C, Scope as S};
     Some(match tool {
         "list_bots" | "message_bot" | "read_replies" | "whoami" | "set_name" | "check_inbox" => (C::Messages, None),
-        "worker_capabilities" => (C::Reads, None),
+        // The Tasks extension's methods, never listed as tools: each checks the scope of its task's kind itself.
+        "worker_capabilities" | "tasks_get" | "tasks_watch" | "tasks_listen" => (C::Reads, None),
         // Listing and reading what waits on the user only reads; answering a choice writes to the thread.
         "thread_pending" if args["action"] == "answer" => (C::WritesThreads, Some(S::Threads)),
         "thread_list" | "thread_wait" | "thread_read" | "thread_pending" => (C::Reads, Some(S::Threads)),
@@ -77,8 +71,14 @@ pub fn declared(tool: &str, args: &Value) -> Option<(Class, Option<Scope>)> {
         "routine_run" => (C::WritesOwnerWork, Some(S::Routines)),
         "workflow_list" => (C::Reads, Some(S::Workflows)),
         "workflow_run" => (C::WritesOwnerWork, Some(S::Workflows)),
+        "tasks_update" | "tasks_cancel" => (C::WritesThreads, None),
         _ => return None,
     })
+}
+
+/// The Tasks extension's reads, which poll and follow: their calls count apart from the others'.
+pub fn follows_tasks(tool: &str) -> bool {
+    matches!(tool, "tasks_get" | "tasks_watch" | "tasks_listen")
 }
 
 /// A tool's class ([`declared`]).
@@ -265,9 +265,8 @@ mod tests {
         let refused = within(Level::Allow, Level::Auto, "That thread").expect_err("refused");
         assert_eq!(refused.downcast_ref::<Refusal>().map(|r| r.code), Some(Code::ModeEscalationDenied));
         assert!(within(Level::Ask, Level::Auto, "x").is_ok());
-        assert_eq!(Level::of_setup(Permission::Ask, None), Level::Ask);
-        assert_eq!(Level::of_setup(Permission::Ask, Some("plan")), Level::Allow, "a mode it picked is the agent's own");
-        assert_eq!(Level::of_setup(Permission::Auto, None), Level::Allow);
+        assert_eq!(Level::of_setup(None), Level::Ask);
+        assert_eq!(Level::of_setup(Some("plan")), Level::Allow, "a mode it picked is the agent's own");
         assert_eq!(
             (Level::Ask.ceiling(), Level::Auto.ceiling(), Level::Allow.ceiling()),
             (Access::Ask, Access::Auto, Access::Allow)

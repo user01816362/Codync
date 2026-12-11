@@ -118,15 +118,20 @@ import com.kyant.shapes.RoundedRectangle
     }
 }
 
-/** A file the bot shared: tapping downloads it to the share sheet, as its card in the chat does (again: cancels). */
+/** A file the bot shared: tapping saves it to Downloads, as its card in the chat does (again: cancels); holding offers
+ *  Download and Share. */
 @Composable private fun FileRow(item: LibraryItem.FileItem, botId: String, state: AppState, store: AppStore, show: () -> Unit, preview: () -> Unit) {
     val download = state.fileDownloads[item.file.id]
+    val save = { store.toggleFile(item.entryId, botId, item.file) }
     val busy = download is FileDownloadState.Downloading
-    LibraryRow(Modifier.plainButton { if (item.file.canOpenPreview) preview() else if (busy) store.cancelFile(item.file.id) else store.saveFile(item.entryId, botId, item.file) },
+    LibraryRow(Modifier.contextActions(onClick = { if (item.file.canOpenPreview) preview() else save() }) {
+        listOf(downloadItem(busy, save)) + shareItems(busy) { store.shareFile(item.entryId, botId, item.file) }
+    },
         { Symbol(AttachmentIcon.symbol(item.file.name), size = 22.dp, tint = Palette.secondary) }) {
         IconButton("Show in chat", "bubble.left", action = show)
         NameAndDetail(item.file.name, (state.bots.firstOrNull { it.id == botId }?.name ?: "") + " · " + detail(item.file, download, tr = translator()) + " · " + java.util.Date(item.at).toString())
-        if (item.file.canOpenPreview) IconButton(if (busy) "Cancel download" else "Download", if (busy) "xmark" else "arrow.down.to.line") {
+        if (item.file.canOpenPreview) IconButton("Preview", "doc.text.magnifyingglass", action = preview)
+        IconButton(if (busy) "Cancel download" else "Download", if (busy) "xmark" else "arrow.down.to.line") {
             if (busy) store.cancelFile(item.file.id) else store.saveFile(item.entryId, botId, item.file)
         }
     }

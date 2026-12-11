@@ -43,7 +43,7 @@ pub async fn capabilities(hub: &Arc<Hub>, me: &Caller<'_>, args: &Value) -> Resu
         "approvals": {
             "ask": "every request is an approval card on the user's devices (needs level ask)",
             "auto": "the agent's own auto mode; what it asks for is a card (needs level auto)",
-            "allow": "requests approved by themselves, in the agent mode you pick (needs level allow)",
+            "allow": "requests approved by themselves; with mode, in that agent mode, which decides what still asks (needs level allow)",
         },
         "approvalsAnsweredHere": false,
         "limits": {
@@ -56,7 +56,7 @@ pub async fn capabilities(hub: &Arc<Hub>, me: &Caller<'_>, args: &Value) -> Resu
             out["models"] = Value::Null;
             out["note"] = "Model lists aren't fetched over the cloud: leave model out for the agent's default.".into();
         } else {
-            out["models"] = crate::agent::auth::models(&hub.store, agent, None).await?["models"].clone();
+            out["models"] = crate::agent::auth::models(hub, agent, None).await?["models"].clone();
         }
     }
     Ok(out)

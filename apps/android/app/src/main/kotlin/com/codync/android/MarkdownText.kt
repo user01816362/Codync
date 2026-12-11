@@ -30,8 +30,10 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.LinkAnnotation
+import androidx.compose.ui.text.LinkInteractionListener
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.TextLinkStyles
 import androidx.compose.ui.text.TextStyle
@@ -57,6 +59,7 @@ import org.commonmark.node.Link
 import org.commonmark.node.Node
 import org.commonmark.node.SoftLineBreak
 import org.commonmark.node.StrongEmphasis
+import org.commonmark.parser.IncludeSourceSpans
 import org.commonmark.parser.Parser
 
 val LocalNetworkImages = staticCompositionLocalOf<ImageLoader> { error("Missing image loader") }
@@ -77,6 +80,7 @@ val LocalNetworkImages = staticCompositionLocalOf<ImageLoader> { error("Missing 
 
 @Composable private fun MarkdownBlock(block: Block, ink: Color, openFile: ((String) -> Unit)?, allowMarkdownPreview: Boolean, inlineMath: Boolean) {
     val code = Palette.text.copy(alpha = 0.08f)
+    val links = markdownLinks()
     val prose = when (block) {
         is Block.Paragraph -> block.text
         is Block.Heading -> block.text
@@ -93,20 +97,20 @@ val LocalNetworkImages = staticCompositionLocalOf<ImageLoader> { error("Missing 
                 val text = block.text.trim()
                 if (text.length > 4 && text.startsWith("$$") && text.endsWith("$$")) RichContentPreview(text.drop(2).dropLast(2), "math")
                 else if (inlineMath) RichContentPreview(block.text, "inline-math")
-                else Text(inline(block.text, code, openFile), style = Type.body.copy(textDirection = TextDirection.Content, textAlign = TextAlign.Start), color = ink)
+                else Text(inline(block.text, code, openFile, links), style = Type.body.copy(textDirection = TextDirection.Content, textAlign = TextAlign.Start), color = ink)
             }
-            is Block.Heading -> Text(inline(block.text, code, openFile), style = when (block.level) {
+            is Block.Heading -> Text(inline(block.text, code, openFile, links), style = when (block.level) {
                 1 -> Type.title3.bold; 2 -> Type.headline; else -> Type.subheadline.bold
             }, color = ink)
             is Block.Bullet -> Row(Modifier.padding(start = 16.dp * block.depth), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                 Text(block.marker, style = Type.body.monospacedDigit, color = Palette.secondary)
-                Text(inline(block.text, code, openFile), style = Type.body.copy(textDirection = TextDirection.Content, textAlign = TextAlign.Start), color = ink)
+                Text(inline(block.text, code, openFile, links), style = Type.body.copy(textDirection = TextDirection.Content, textAlign = TextAlign.Start), color = ink)
             }
             Block.Rule -> Box(Modifier.padding(vertical = 4.dp).fillMaxWidth().height(1.dp).background(Palette.border))
-            is Block.Table -> MarkdownTable(block, code, ink, openFile)
+            is Block.Table -> MarkdownTable(block, code, ink, openFile, links)
             is Block.Quote -> Row(Modifier.height(IntrinsicSize.Min)) {
                 Box(Modifier.width(3.dp).fillMaxHeight().background(Palette.border))
-                Text(inline(block.text, code, openFile), Modifier.padding(start = 10.dp), style = Type.body.copy(textDirection = TextDirection.Content, textAlign = TextAlign.Start), color = Palette.secondary)
+                Text(inline(block.text, code, openFile, links), Modifier.padding(start = 10.dp), style = Type.body.copy(textDirection = TextDirection.Content, textAlign = TextAlign.Start), color = Palette.secondary)
             }
             is Block.Code -> RichContentPreview(block.text, block.language.lowercase(), allowMarkdownPreview)
         }
@@ -114,7 +118,7 @@ val LocalNetworkImages = staticCompositionLocalOf<ImageLoader> { error("Missing 
 }
 
 /** A table: a bold header and hairlines between rows, scrolling sideways when wide. */
-@Composable private fun MarkdownTable(table: Block.Table, code: Color, ink: Color, openFile: ((String) -> Unit)?) {
+@Composable private fun MarkdownTable(table: Block.Table, code: Color, ink: Color, openFile: ((String) -> Unit)?, links: LinkInteractionListener) {
     val columns = maxOf(table.header.size, table.rows.maxOfOrNull { it.size } ?: 0)
     val rows = listOf(table.header) + table.rows
     Box(Modifier.horizontalScroll(rememberScrollState()).padding(vertical = 2.dp)) {
@@ -122,7 +126,7 @@ val LocalNetworkImages = staticCompositionLocalOf<ImageLoader> { error("Missing 
             for (column in 0 until columns) Column(Modifier.width(IntrinsicSize.Max), verticalArrangement = Arrangement.spacedBy(7.dp)) {
                 for ((index, row) in rows.withIndex()) {
                     if (index > 0) Box(Modifier.fillMaxWidth().height(1.dp).background(Palette.border))
-                    Text(inline(row.getOrElse(column) { "" }, code, openFile), Modifier.heightIn(min = 22.dp),
+                    Text(inline(row.getOrElse(column) { "" }, code, openFile, links), Modifier.heightIn(min = 22.dp),
                         style = if (index == 0) Type.body.semibold else Type.body, color = ink, softWrap = false)
                 }
             }
@@ -130,12 +134,36 @@ val LocalNetworkImages = staticCompositionLocalOf<ImageLoader> { error("Missing 
     }
 }
 
-private val inlineParser = Parser.builder().extensions(listOf(StrikethroughExtension.create())).build()
+private val inlineParser = Parser.builder().extensions(listOf(StrikethroughExtension.create()))
+    .includeSourceSpans(IncludeSourceSpans.BLOCKS_AND_INLINES).build()
 
-/** Inline Markdown: links underlined (the theme is monochrome), inline code on a soft tint. */
-internal fun inline(source: String, codeTint: Color, openFile: ((String) -> Unit)? = null): AnnotatedString {
+/**
+ * Opens a reply's link and records `link_opened` as `markdown` (iOS `trackedLinks(.markdown)`). With
+ * no app for the link (no browser or mail app) the tap does nothing instead of crashing.
+ */
+@Composable private fun markdownLinks(): LinkInteractionListener {
+    val uriHandler = LocalUriHandler.current
+    return remember(uriHandler) {
+        LinkInteractionListener { runCatching { uriHandler.open((it as LinkAnnotation.Url).url, OutboundLink.Markdown) } }
+    }
+}
+
+/** Whether a link opens anywhere (web or mail): a path on the computer can't open on the phone (#779). URL schemes ignore case. */
+private fun isWebLink(destination: String) =
+    listOf("http://", "https://", "mailto:").any { destination.startsWith(it, ignoreCase = true) }
+
+private fun linkStyles() = TextLinkStyles(SpanStyle(textDecoration = TextDecoration.Underline))
+
+/**
+ * Inline Markdown: links underlined (the theme is monochrome), inline code on a soft tint. Only web
+ * and mail links stay links: a path on the computer can't open on the phone (#779).
+ */
+internal fun inline(source: String, codeTint: Color, openFile: ((String) -> Unit)? = null,
+    onLink: LinkInteractionListener? = null): AnnotatedString {
     // Inline only: indentation would otherwise read as a code block.
-    val document = inlineParser.parse(source.lines().joinToString("\n") { it.trimStart() })
+    val inlineSource = source.lines().joinToString("\n") { it.trimStart() }
+    val document = inlineParser.parse(inlineSource)
+    if ("**" in inlineSource) MarkdownStrong.recover(document, inlineSource)
     return buildAnnotatedString {
         fun visit(node: Node) {
             val style = when (node) {
@@ -146,11 +174,10 @@ internal fun inline(source: String, codeTint: Color, openFile: ((String) -> Unit
                 else -> null
             }
             if (style != null) pushStyle(style)
-            val link = (node as? Link)?.destination?.takeIf { it.startsWith("https://") || it.startsWith("http://") || it.startsWith("mailto:") }
-            val path = if (openFile != null && node is Link) workspaceLink(node.destination) else null
-            val styleLink = TextLinkStyles(SpanStyle(textDecoration = TextDecoration.Underline))
-            if (link != null) pushLink(LinkAnnotation.Url(link, styleLink))
-            else if (path != null && openFile != null) pushLink(LinkAnnotation.Clickable(path, styleLink) { openFile(path) })
+            val link = (node as? Link)?.destination?.takeIf(::isWebLink)
+            val path = if (node is Link && openFile != null) workspaceLink(node.destination) else null
+            if (link != null) pushLink(LinkAnnotation.Url(link, linkStyles(), onLink))
+            else if (path != null && openFile != null) pushLink(LinkAnnotation.Clickable(path, linkStyles()) { openFile(path) })
             when (node) {
                 is org.commonmark.node.Text -> append(node.literal)
                 is Code -> append(node.literal)

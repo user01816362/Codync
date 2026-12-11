@@ -15,6 +15,29 @@ export function useScreenViewed(screen: Screen | null, key: unknown = null) {
   }, [screen, key])
 }
 
+let headingMarkReported = false
+
+/** `threads_heading_mark`, once per app session: a folded Threads heading shows coral (`coral`: from whose thread, and
+ * whether its computer shows bot threads' status; null while none does). */
+export function useHeadingMarkReported(coral: { source: 'user' | 'bot'; botStatus: boolean } | null) {
+  const source = coral?.source
+  const botStatus = coral?.botStatus
+  useEffect(() => {
+    if (headingMarkReported || source === undefined || botStatus === undefined) return
+    headingMarkReported = true
+    analytics.track({ event: 'threads_heading_mark', source, bot_status: botStatus })
+  }, [source, botStatus])
+}
+
+let markdownMarkerReported = false
+
+/** `markdown_marker_shown`, once per app session: a reply showed a `**` as it is beside a code span. */
+export function reportMarkdownMarker() {
+  if (markdownMarkerReported) return
+  markdownMarkerReported = true
+  analytics.track({ event: 'markdown_marker_shown' })
+}
+
 /** Opens an outbound link in the browser, counted by what it leads to. */
 export function openLink(url: string, link: Link) {
   analytics.track({ event: 'link_opened', link })

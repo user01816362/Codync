@@ -124,8 +124,8 @@ pub(super) async fn call(hub: &Arc<Hub>, caller: &Caller, method: &str, b: Value
                 "threadModel": true,
                 // Whether a bot with a new message moves to the top of the roster (`setAutoOrder`).
                 "autoOrder": hub.auto_order(),
-                // How many days after it last ended a thread is deleted, 0 never (`setThreadKeepDays`); a host that
-                // says it also lists older threads (`olderThreads`).
+                // How many days after it last ended a thread is deleted, 0 never, 30 until the user chooses
+                // (`setThreadKeepDays`); a host that says it also lists older threads (`olderThreads`).
                 "threadKeepDays": crate::chat::work::archive::keep_days(&hub.store),
                 // `resetCredentials` can be used here (a Codync Cloud computer's keeper holds its credentials).
                 "credentialsReset": !crate::remote::managed::is_managed(&hub.store),
@@ -141,13 +141,26 @@ pub(super) async fn call(hub: &Arc<Hub>, caller: &Caller, method: &str, b: Value
             // `setThreadModel` also takes the thread's agent and login (`backend`, `loginProfile`). Set apart:
             // the object above is as long as `json!` takes.
             hello["threadAgent"] = true.into();
+            // `exportBots` writes this computer's bots to a file Import bots… reads.
+            hello["botExport"] = true.into();
             // The user may rename their threads (`renameWork`); a thread's work row carries how full its context is
             // (`context`) when its agent says. (Past `json!`'s recursion limit.)
             hello["renameThreads"] = true.into();
+            // Plan threads (`chat::work::plan`): `/plan`, `readPlan`, plan rows on `work`.
+            hello["planThreads"] = true.into();
+            // Bots' agents run under shims, so an update (or any restart) doesn't stop their turns.
+            hello["keepsWork"] = crate::agent::shim::shim().is_some().into();
+            // Whether the Threads lists show bot-started threads' status marks (`setBotThreadStatus`).
+            hello["botThreadStatus"] = hub.bot_thread_status().into();
+            // Fallbacks: a turn every agent rests for waits for the first to recover; picks in a chat
+            // (`setChatModel`) and a thread's Follow the bot (`setThreadModel` with `follow`).
+            hello["autoResend"] = hub.auto_resend().into();
+            hello["chatModel"] = true.into();
+            hello["threadFollow"] = true.into();
             hello
         }
         "refreshBackends" => {
-            tokio::task::spawn_blocking(backends::hydrate_path).await?;
+            crate::agent::refresh_search_path(hub).await?;
             crate::market::agent_sign_in::refresh(hub).await;
             json!({"backends": agents(hub)})
         }
@@ -241,10 +254,16 @@ pub(super) async fn call(hub: &Arc<Hub>, caller: &Caller, method: &str, b: Value
             };
             json!({"term": term})
         }
+        "agentModels" if b["backend"] == "custom" => crate::agent::auth::custom_models(),
         "agentModels" => {
             use crate::agent::auth::ModelListWanted;
             let wanted = if b["refresh"] == true { ModelListWanted::New } else { ModelListWanted::Kept };
             crate::agent::auth::shared_models(hub, str_arg(&b, "backend")?, login_profile_arg(&b)?, wanted).await?
+        }
+        // What an agent brings on one login: the account's MCP servers and the shared ones, each with its state.
+        "agentMcp" => {
+            let backend = str_arg(&b, "backend")?;
+            crate::agent::mcp_status::agent_mcp(hub, backend, login_profile_arg(&b)?, b["refresh"] == true).await?
         }
         // A login profile's own sign-in state: `{signedIn, loginProfile}`, and the agent list it changed.
         "agentAuth" if b["loginProfile"].is_string() => {
@@ -264,9 +283,7 @@ pub(super) async fn call(hub: &Arc<Hub>, caller: &Caller, method: &str, b: Value
             let backend = str_arg(&b, "backend")?;
             let status = match method {
                 "agentAuth" => crate::agent::auth::check(&hub.store, backend).await?,
-                "agentAuthenticate" => {
-                    crate::agent::auth::authenticate(&hub.store, backend, str_arg(&b, "method")?).await?
-                }
+                "agentAuthenticate" => crate::agent::auth::authenticate(hub, backend, str_arg(&b, "method")?).await?,
                 _ => {
                     let vars = b["vars"].as_object().ok_or_else(|| anyhow!("`vars` is required"))?;
                     crate::agent::auth::set_env(&hub.store, backend, vars).await?
@@ -354,11 +371,19 @@ pub(super) async fn call(hub: &Arc<Hub>, caller: &Caller, method: &str, b: Value
             hub.set_auto_order(b["enabled"].as_bool().context("enabled must be a boolean")?)?;
             json!({"enabled": hub.auto_order()})
         }
+        "setBotThreadStatus" => {
+            hub.set_bot_thread_status(b["enabled"].as_bool().context("enabled must be a boolean")?)?;
+            json!({"enabled": hub.bot_thread_status()})
+        }
+        "setAutoResend" => {
+            hub.set_auto_resend(b["enabled"].as_bool().context("enabled must be a boolean")?)?;
+            json!({"enabled": hub.auto_resend()})
+        }
         "setScreenEnabled" => {
             hub.screen.set_enabled(&hub.store, b["enabled"].as_bool().unwrap_or(false)).await?;
             hub.screen.state()
         }
-        "computerTools" => crate::screen::computer_tools(hub).await,
+        "computerTools" => crate::screen::computer_tools(hub, b["botId"].as_str().unwrap_or_default()).await,
         "computerCall" => {
             let args = b.get("arguments").filter(|a| a.is_object()).cloned().unwrap_or_else(|| json!({}));
             crate::screen::computer(hub, str_arg(&b, "botId")?, str_arg(&b, "name")?, args).await?
@@ -371,6 +396,7 @@ pub(super) async fn call(hub: &Arc<Hub>, caller: &Caller, method: &str, b: Value
 fn agents(hub: &Hub) -> Vec<Value> {
     let mut agents = backends::list();
     crate::agent::login_profiles::annotate(&hub.store, &mut agents);
+    crate::agent::mcp_status::annotate(&mut agents);
     agents
 }
 

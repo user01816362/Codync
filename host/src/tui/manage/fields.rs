@@ -4,8 +4,9 @@ use crossterm::event::{KeyCode, KeyEvent};
 use serde_json::{Value, json};
 
 use super::super::app::{App, Editor, Entry, Overlay};
-use super::market::connector_inputs;
+use super::market::{connector_inputs, missing_runtime};
 use super::{Fields, Input, Reply, Submit, ctrl, newline};
+use crate::analytics::reported::{ConnectStep, ConnectorFrom, Reported};
 
 impl App {
     pub(in crate::tui) fn fields_key(&mut self, mut f: Box<Fields>, k: KeyEvent) -> Option<Overlay> {
@@ -30,9 +31,9 @@ impl App {
             KeyCode::BackTab | KeyCode::Up => f.cursor = (f.cursor + rows.max(1) - 1) % rows.max(1),
             KeyCode::Left | KeyCode::Right | KeyCode::Char(' ') if on_choice => {
                 f.choice = (f.choice + 1) % f.choices.len();
-                connector_inputs(&mut f);
+                connector_inputs(&mut f, &self.host);
                 super::departments::department_choice(&mut f);
-                super::super::connections::option_fields(&mut f);
+                super::super::connections::option_fields(&mut f, &self.host);
             }
             _ => {
                 if let Some(i) = f.current() {
@@ -45,6 +46,10 @@ impl App {
 
     fn save_fields(&mut self, f: &mut Fields) {
         if f.saving {
+            return;
+        }
+        if let Some(why) = missing_runtime(f, &self.host) {
+            f.error = Some(why);
             return;
         }
         if let Some(i) = f.inputs.iter().find(|i| i.required && i.ed.text.trim().is_empty()) {
@@ -85,10 +90,14 @@ impl App {
             }
             Submit::Connector(item) => {
                 let option = item["options"][f.choice]["id"].clone();
+                self.track(Reported::ConnectorConnectTapped {
+                    from: ConnectorFrom::Extensions,
+                    step: ConnectStep::Install,
+                });
                 self.sheet(
                     "installConnector",
                     json!({"registryName": item["name"], "option": option, "inputs": values}),
-                    Reply::FieldsSaved,
+                    Reply::ConnectorInstalled,
                 );
             }
             Submit::Import => self.sheet("importConnectors", json!({"config": values["config"]}), Reply::FieldsSaved),
@@ -138,6 +147,7 @@ impl App {
                 }
                 self.sheet("renameLoginProfile", body, Reply::FieldsSaved);
             }
+            Submit::Memory(edit) => self.save_memory_edit(edit, f),
             // Saved above: its new variable takes the map apart.
             Submit::LoginProfileKeys { .. } => {}
         }

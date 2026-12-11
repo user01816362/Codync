@@ -3,10 +3,13 @@ import type { IslandBot, IslandPermission, IslandSummary } from '@shared/island'
 import { folderName, isGroup, isWorking, type Bot, type Entry } from '@shared/models'
 import { outsideStatus } from '@shared/work'
 import { useModels } from '../lib/observable'
-import { refKey, type AppModel, type RosterItem } from '../store/app-model'
+import { refKey } from '../lib/bot-ref'
+import type { AppModel, RosterItem } from '../store/app-model'
 import type { BotStore } from '../store/bot-store'
 import { botDetail } from './tray-summary'
-import { optionLabel, permissionHeadline, sortedOptions } from './chat/PermissionCard'
+import { permissionHeadline, sortedOptions } from './chat/PermissionCard'
+import { permissionOptionLabel } from './chat/requests'
+import { toolTitle } from './chat/tool-labels'
 import { trNow } from '../lib/tr-now.ts'
 
 /** Tool calls in the island's ticker. */
@@ -59,9 +62,9 @@ function islandBot(store: BotStore, bot: Bot, ref: string, name: string): Island
     folder: folderName(bot, trNow),
     detail: botDetail(bot),
     steps: isWorking(bot)
-      ? entries.filter((e) => e.kind === 'tool').slice(-STEPS).map((e) => ({ title: e.data.title || trNow('Use a tool'), kind: e.data.toolKind ?? 'other' }))
+      ? entries.filter((e) => e.kind === 'tool').slice(-STEPS).map((e) => ({ title: toolTitle(e.data, trNow) ?? (e.data.title || trNow('Use a tool')), kind: e.data.toolKind ?? 'other' }))
       : [],
-    error: bot.status === 'error' ? (lastError(entries) ?? null) : null,
+    error: bot.status === 'failed' ? (lastError(entries) ?? null) : null,
   }
 }
 
@@ -80,8 +83,8 @@ function pendingCards({ ref, bot, store }: RosterItem): IslandPermission[] {
         entryId: e.id,
         bot: { customIcon: author.customIcon, name: author.name, shape: author.avatarShape, color: author.avatarColor, backend: store.backendName(author.backend) },
         headline: permissionHeadline(e.data.toolKind),
-        title: e.data.title ?? '',
-        options: sortedOptions(e.data.options ?? []).map((o) => ({ id: o.optionId, label: optionLabel(o), kind: o.kind })),
+        title: toolTitle(e.data, trNow) ?? e.data.title ?? '',
+        options: sortedOptions(e.data.options ?? []).map((o) => ({ id: o.optionId, label: permissionOptionLabel(o, trNow), kind: o.kind })),
         answering: store.answering.get(e.id) ?? null,
       }
     })

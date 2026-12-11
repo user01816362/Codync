@@ -1,5 +1,4 @@
 import { useEffect, useRef, useState, useSyncExternalStore, type ReactNode } from 'react'
-import { groupFastMode } from '@shared/fast-mode'
 import { artifactDraftKey, artifactQuote, type Artifact } from '@shared/artifacts'
 import { isGroup, isWorkingIn, type Bot, type Entry, type ReplyQuote } from '@shared/models'
 import { Icon } from '../../components/Icon'
@@ -14,7 +13,9 @@ import type { OutgoingFile } from '../../store/outgoing-files'
 import { useTr } from '../../lib/use-language'
 import { useStore } from '../../store/context'
 import { pluginsFor } from '../marketplace/plugins'
+import { analytics } from '../../store/analytics'
 import { ComposerField } from './ComposerField'
+import { replaceOffsets } from './capsule-editor'
 import { BotRunOptions } from './RunOptions'
 import { CommandMenu, MentionMenu, useComposerMenu } from './ComposerMenu'
 import { ComposerAttachment } from './ComposerAttachment'
@@ -23,7 +24,8 @@ import { QuoteRow } from './ChatRows'
 import { useDictation } from './dictation-platform'
 import { DictationEngineMenu } from './DictationEngineMenu'
 import { mentionSuggestions, returnMentions, withMention } from './mentions'
-import { builtInCommand, returnRuns, slashCommands, slashQuery, type SlashCommand } from './slash-commands'
+import { builtInCommand, capsules as capsulesOf, chatCommands, matching, offeredAt, returnRuns, slashCommands, type SlashCommand } from './slash-commands'
+import { commandInsert, removedCapsule, slashTrigger, type Caret } from './command-capsules'
 import { useSubmitAfterRender, useVoiceShortcut } from './voice-shortcut-keys'
 
 type Trailing = 'interrupt' | 'stop' | 'call' | 'send'
@@ -37,24 +39,26 @@ export interface ThreadBox {
   working: boolean
   /** It takes files with a message too, as the chat does (a thread's first one too, where the host can). */
   files?: boolean
-  /** The key its files not sent yet are kept by beyond the box: a new thread's box is mounted again as its bot changes. */
+  /** The key its files are kept by, in place of `draftKey`: a new thread's box keeps them as its bot changes. */
   keepFiles?: string
   /** A promise makes the box wait, and keep the words when it fails. */
   send: (text: string, files: OutgoingFile[]) => void | Promise<unknown>
   stop?: () => void
   /** What the thread runs on, as chips in the box's row (the bot's chat shows its own). */
   controls?: ReactNode
+  /** ↑ in the empty box: the thread's last queued message comes back to it; false when none waits. */
+  recallLast?: () => boolean
 }
 
 /**
  * The message box under a chat: send, or stop while the bot (or the group) is working there. A leading `/` lists
- * the commands (a group's are its bots'); in a group, typing `@` lists its bots. While `reply` is set, the
+ * the commands (a group's are its bots'), a `/` later in the text the skills, and a picked command shows as a capsule; in a group, typing `@` lists its bots. While `reply` is set, the
  * message it quotes sits at the top of the box and goes out with the next send. Under an artifact, `about` is the
  * artifact: the box keeps a draft of its own, and every message replies to the artifact's card. For a `thread` it is
  * the same box, writing there: text, dictation and files where the thread takes them, without what only the chat takes
- * (replies, calls, Fast).
+ * (replies, calls).
  */
-export function Composer({ botId, reply = null, editing = null, about = null, thread = null, cancelReply, cancelEdit, onCall, onInterrupt }: {
+export function Composer({ botId, reply = null, editing = null, about = null, thread = null, cancelReply, cancelEdit, recallLast, onCall, onInterrupt }: {
   botId: string
   reply?: ReplyQuote | null
   /** A sent message being edited: the box holds its text, and sending edits it and asks the bot again. */
@@ -63,6 +67,7 @@ export function Composer({ botId, reply = null, editing = null, about = null, th
   thread?: ThreadBox | null
   cancelReply?: () => void
   cancelEdit?: () => void
+  recallLast?: () => boolean
   /** Starts a voice call; while the box is empty it takes the send button's place. */
   onCall?: (() => void) | null
   /** Interrupts the bot while it is speaking in a voice call. */
@@ -71,11 +76,12 @@ export function Composer({ botId, reply = null, editing = null, about = null, th
   const store = useStore()
   // Remount transient editor state (selection, attachments, IME) when its destination changes.
   return <DestinationComposer key={JSON.stringify([store.contextId, store.computer.id, botId, about?.id, thread?.draftKey, editing?.id])}
-    botId={botId} reply={reply} editing={editing} about={about} thread={thread} cancelReply={cancelReply} cancelEdit={cancelEdit} onCall={onCall} onInterrupt={onInterrupt} />
+    botId={botId} reply={reply} editing={editing} about={about} thread={thread} cancelReply={cancelReply} cancelEdit={cancelEdit}
+    recallLast={thread?.recallLast ?? recallLast} onCall={onCall} onInterrupt={onInterrupt} />
 }
 
-function DestinationComposer({ botId, reply, editing, about, thread, cancelReply, cancelEdit, onCall, onInterrupt }: {
-  botId: string; reply: ReplyQuote | null; editing: Entry | null; cancelEdit?: () => void; about: Artifact | null; thread: ThreadBox | null; cancelReply?: () => void; onCall?: (() => void) | null; onInterrupt?: (() => void) | null
+function DestinationComposer({ botId, reply, editing, about, thread, cancelReply, cancelEdit, recallLast, onCall, onInterrupt }: {
+  botId: string; reply: ReplyQuote | null; editing: Entry | null; cancelEdit?: () => void; about: Artifact | null; thread: ThreadBox | null; cancelReply?: () => void; recallLast?: () => boolean; onCall?: (() => void) | null; onInterrupt?: (() => void) | null
 }) {
   const store = useStore()
   const tr = useTr()
@@ -87,7 +93,9 @@ function DestinationComposer({ botId, reply, editing, about, thread, cancelReply
   const setDraft = (text: string) => drafts.set(draftKey, text)
   const [voiceSettings, setVoiceSettings] = useState(false)
   const dictation = useDictation((change) => drafts.set(draftKey, change(drafts.get(draftKey))), () => setVoiceSettings(true))
-  const field = useRef<HTMLTextAreaElement>(null)
+  const field = useRef<HTMLDivElement>(null)
+  /** Where the caret is in the draft; null while the box isn't focused (a query then ends the draft). */
+  const [caret, setCaret] = useState<Caret | null>(null)
   /** Text pasted into this draft since the last send. */
   const pasted = useRef<string[]>([])
   const working = thread ? thread.working : !!bot && isWorkingIn(bot, botId)
@@ -115,7 +123,9 @@ function DestinationComposer({ botId, reply, editing, about, thread, cancelReply
         ? tr('Queue a message for {name}').replace('{name}', name)
         : tr('Ask {name}').replace('{name}', name)
 
-  // Picking a message to reply to, or to edit, brings the caret here.
+  // The chat's sent bubbles draw its commands as capsules (CommandText), so read the skills once even before a `/` is typed.
+  useEffect(() => { void plugins.load() }, [plugins])
+  // Picking a message to reply to brings the caret here.
   useEffect(() => {
     if (reply || editing) field.current?.focus()
   }, [reply, editing])
@@ -129,41 +139,39 @@ function DestinationComposer({ botId, reply, editing, about, thread, cancelReply
     setDraft(withMention(draft, member))
     field.current?.focus()
   }
-  const mentionMenu = useComposerMenu(draft, suggestions, mention, returnMentions)
+  const mentionMenu = useComposerMenu(draft, draft.length, suggestions, mention, (m) => returnMentions(m, draft))
 
-  const slash = slashQuery(draft)
-  // Fast mode is the bot's own, set from its chat.
-  const commands = slash === null || editing ? [] : slashCommands(bot, slash, plugins.installedSkills, members, store.hostVersion?.version).filter((c) => !thread || (c.action.kind !== 'fast' && c.action.kind !== 'side'))
+  const trigger = editing || (caret && caret.start !== caret.end) ? null : slashTrigger(draft, caret?.end ?? draft.length)
+  const hostVersion = store.hostVersion?.version
+  const allCommands = slashCommands(bot, '', plugins.installedSkills, members, hostVersion, store.hasPlanThreads)
+  const offered = chatCommands(allCommands, !!thread)
+  const capsules = editing ? [] : capsulesOf(offered, hostVersion)
+  const commands = trigger === null ? [] : offeredAt(matching(offered, trigger.query), trigger.place, hostVersion)
 
   const run = (command: SlashCommand) => {
     if (!bot) return
     switch (command.action.kind) {
-      case 'fast':
-        if (isGroup(bot)) {
-          // Each member's own Fast mode: all on, or all back off.
-          const fast = groupFastMode(members)
-          for (const m of fast?.members ?? []) store.setFastMode(m, fast?.state === 'off')
-        } else {
-          store.setFastMode(bot, !bot.fastMode)
-        }
+      case 'side':
+      case 'plan':
+        setDraft(`/${command.name} `)
+        break
+      case 'new':
+        store.newSession(bot.id, 'command')
         setDraft('')
         break
-      case 'side':
-        setDraft('/side ')
-        break
       case 'skill':
-        setDraft(`/${command.action.id} `)
-        break
       case 'agent':
-        setDraft(`/${command.name} `)
+        // In place of the `/partial`, the way typing would, so it can be undone (an agent's command is listed only for a
+        // whole-draft `/partial`, its skills later in the text too).
+        if (trigger && field.current) replaceOffsets(field.current, trigger.start, trigger.end, commandInsert(draft, trigger, command.name))
         break
     }
     field.current?.focus()
   }
-  const commandMenu = useComposerMenu(draft, commands, run, returnRuns)
+  const commandMenu = useComposerMenu(draft, trigger?.end ?? -1, commands, run, (c) => returnRuns(c, trigger?.query ?? ''))
 
   const submit = () => {
-    const command = editing || files.length || thread ? null : builtInCommand(bot, draft, members, store.hostVersion?.version)
+    const command = editing || files.length || thread ? null : builtInCommand(bot, draft, members, hostVersion, store.hasPlanThreads)
     if (!command && !canSend) return
     // Sent once the words still on their way are in the box, with what was typed.
     if (dictation.busy) return dictation.finish(submitLater)
@@ -184,7 +192,8 @@ function DestinationComposer({ botId, reply, editing, about, thread, cancelReply
       attach.clear()
       field.current?.focus()
     }
-    if (!thread) store.send(draft, botId, { files, pasted: pasted.current, replyTo: reply ?? (about && artifactQuote(about)) })
+    const allPasted = [...store.takeRecalledPasted(draftKey), ...pasted.current]
+    if (!thread) store.send(draft, botId, { files, pasted: allPasted, replyTo: reply ?? (about && artifactQuote(about)) })
     const waits = thread?.send(draft, files)
     if (!waits) return sent()
     setStarting(true)
@@ -206,7 +215,7 @@ function DestinationComposer({ botId, reply, editing, about, thread, cancelReply
     <VStack>
       <div className="composer" {...attach.drop}>
         <div className="composer-surface">
-          <CommandMenu menu={commandMenu} agent={{ registry: (id) => store.agentRegistry(id), name: (id) => store.backendName(id) }} />
+          <CommandMenu menu={commandMenu} agentName={(id) => store.backendName(id)} />
           <MentionMenu menu={mentionMenu} />
           <ComposerReveal open={!!editing}>
             {editing ? (
@@ -225,6 +234,7 @@ function DestinationComposer({ botId, reply, editing, about, thread, cancelReply
               </HStack>
             ) : null}
           </ComposerReveal>
+          <RecallFlash draftKey={draftKey} />
           <ComposerFiles files={files} remove={attach.remove} />
           <div className="composer-box">
             {/* The field on top; under it a row of what it sends with: files, what the bot runs on, the mic and send /
@@ -234,13 +244,27 @@ function DestinationComposer({ botId, reply, editing, about, thread, cancelReply
               value={draft}
               placeholder={placeholder}
               label={editing ? tr('Edit message') : thread ? thread.placeholder : tr(reply ? 'Reply' : 'Message')}
-              onChange={(text) => {
+              capsules={capsules}
+              onCaret={setCaret}
+              onChange={(text, at) => {
+                const removed = removedCapsule(draft, text, capsules)
+                if (removed) analytics.track({ event: 'skill_chip_removed', place: removed })
                 setDraft(text)
-                if (bot && text === '/') void plugins.refresh()
+                setCaret(at)
+                // Starting a command: list the computer's skills again.
+                if (bot && at && slashTrigger(text, at.end)?.query === '') void plugins.refresh()
               }}
               onSend={submit}
-              onKey={(e, inInputMethod) => {
-                if (commandMenu.onKey(e, inInputMethod) || mentionMenu.onKey(e, inInputMethod)) return true
+              onKey={(e, inInputMethod, at) => {
+                if (commandMenu.onKey(e, inInputMethod, at) || mentionMenu.onKey(e, inInputMethod, at)) return true
+                // ↑ in the empty box, or in one the last ↑ filled and nothing changed since: the last queued message
+                // comes back to edit (again: the one before it).
+                const last = store.lastRecall
+                const again = last?.via === 'key' && last.draftKey === draftKey && last.text === draft
+                if (e.key === 'ArrowUp' && !inInputMethod && (empty || again) && recallLast?.()) {
+                  e.preventDefault()
+                  return true
+                }
                 if (e.key !== 'Escape' || (!reply && !editing)) return false
                 e.preventDefault()
                 if (reply) cancelReply?.()
@@ -332,4 +356,13 @@ export function ComposerReveal({ open, children }: { open: boolean; children: Re
   return <div className={`composer-reveal ${shown ? 'shown' : ''}`} inert={!open}>
     <div>{mounted ? (open ? children : last.current) : null}</div>
   </div>
+}
+
+/** The box's outline flashes once when a queued message just came back to it (`recallQueued`). */
+function RecallFlash({ draftKey }: { draftKey: string }) {
+  const store = useStore()
+  const recall = store.lastRecall
+  // Only a fresh one: a box that mounts later doesn't flash for an old recall.
+  if (recall?.draftKey !== draftKey || Date.now() - recall.at > 1000) return null
+  return <span key={recall.at} className="composer-recall-flash" aria-hidden />
 }

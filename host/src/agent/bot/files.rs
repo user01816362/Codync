@@ -1,10 +1,11 @@
 //! File copies run outside the actor; publication still belongs to its original turn. Artifact cards post the same way.
 use super::Actor;
+use crate::analytics::{self, Event, Refused};
 use crate::chat::files::{self, Snapshot};
 use crate::chat::replies::with_quote;
 use crate::store::EntryKind;
 use anyhow::{Result, anyhow, ensure};
-use serde_json::{Value, json};
+use serde_json::{Map, Value, json};
 use std::path::PathBuf;
 use std::sync::{
     Arc,
@@ -66,13 +67,17 @@ impl Actor {
         cancelled: Arc<AtomicBool>,
         reply: Reply,
     ) {
+        let voice = text.is_some();
         if let Err(error) = self.can_send_file() {
+            self.report_file(voice, Some(&error));
             let _ = reply.send(Err(error));
             return;
         }
         self.files.pending.retain(|flag| !flag.load(Ordering::Acquire));
         if self.files.pending.len() >= 4 {
-            let _ = reply.send(Err(anyhow!("too many pending file shares")));
+            let error = Refused::error("busy", "too many pending file shares");
+            self.report_file(voice, Some(&error));
+            let _ = reply.send(Err(error));
             return;
         }
         self.files.pending.push(cancelled.clone());
@@ -131,26 +136,43 @@ impl Actor {
         });
     }
 
+    /// A file goes where `send_message` would: the bot's own chat, or the room its group chat answers. A routine's run
+    /// and another bot's request reply with their last text instead.
     fn can_send_file(&self) -> Result<()> {
         self.turn_writes()?;
-        ensure!(self.in_own_chat(), "send_file is only available in the bot's own chat");
+        if self.in_routine() || self.in_request() {
+            return Err(Refused::error(
+                "not_here",
+                "send_file isn't available in a routine's run or another bot's request: mention the file's path in your reply",
+            ));
+        }
         Ok(())
     }
 
     /// A turn that may still write into the chat: one is running, and the user hasn't stopped it.
     fn turn_writes(&self) -> Result<()> {
-        ensure!(!self.stop_requested, "turn is stopping");
-        ensure!(self.active_workflow.is_none(), "send_file and artifact cards aren't available in a workflow step");
-        ensure!(self.turn.is_some(), "no turn is running: between turns, tell the user with send_message");
+        if self.stop_requested {
+            return Err(Refused::error("no_turn", "turn is stopping"));
+        }
+        if self.active_workflow.is_some() {
+            return Err(Refused::error("not_here", "send_file and artifact cards aren't available in a workflow step"));
+        }
+        if self.turn.is_none() {
+            return Err(Refused::error(
+                "no_turn",
+                "no turn is running: between turns, tell the user with send_message",
+            ));
+        }
         Ok(())
     }
 
     /// A published artifact's card (`chat::artifacts`, its entry's `data`): a message of the turn, like a shared file.
     /// A routine's run posts it too: its lane is the bot's own chat, and that is where the user reads what the run
-    /// published (`#380`). A room's or another bot's request leaves the artifact in the Library with no card.
+    /// published (`#380`). A group chat's goes in the room it answers, as its messages do. Another bot's request leaves
+    /// the artifact in the Library with no card.
     pub(super) fn post_artifact(&mut self, data: Value) -> Result<String> {
         self.turn_writes()?;
-        ensure!(self.in_own_chat() || self.in_routine(), "artifact cards go only to the bot's own chat");
+        ensure!(!self.in_request(), "artifact cards don't go to another bot's request");
         let text = data["text"].as_str().unwrap_or_default().to_owned();
         self.close_seg();
         let entry =
@@ -163,16 +185,17 @@ impl Actor {
     pub(super) fn finish_file(&mut self, completed: Completed) {
         self.files.pending.retain(|flag| !Arc::ptr_eq(flag, &completed.cancelled));
         self.files.images.retain(|flag| !Arc::ptr_eq(flag, &completed.cancelled));
+        let voice = completed.text.is_some();
         let result = (|| {
-            ensure!(
-                completed.epoch == self.files.epoch
-                    && !completed.cancelled.load(Ordering::Acquire)
-                    && completed.reply.as_ref().is_none_or(|reply| !reply.is_closed()),
-                "file sharing cancelled"
-            );
+            if completed.epoch != self.files.epoch
+                || completed.cancelled.load(Ordering::Acquire)
+                || completed.reply.as_ref().is_some_and(|reply| reply.is_closed())
+            {
+                return Err(Refused::error("cancelled", "file sharing cancelled"));
+            }
             self.can_send_file()?;
             ensure!(self.hub.store.bot(&self.cfg.id)?.is_some_and(|bot| !bot.deleted), "bot was deleted");
-            let mut snapshot = completed.result?;
+            let mut snapshot = completed.result.map_err(|error| Refused::error("unreadable", format!("{error:#}")))?;
             let text = if let Some(entry_id) = &completed.image_entry {
                 let text = format!("{} ({} bytes)", snapshot.meta.name, snapshot.meta.size);
                 let mut entry = self.hub.store.entry(entry_id).ok_or_else(|| anyhow!("image message was removed"))?;
@@ -182,10 +205,12 @@ impl Actor {
                 self.hub.set_entry(entry_id, &entry.data).ok_or_else(|| anyhow!("couldn't save the image message"))?;
                 text
             } else {
-                ensure!(
-                    completed.text.is_none() || snapshot.meta.plays_in_chat,
-                    "text goes only with a voice note: an mp3, m4a, wav or aac file up to 20 MiB"
-                );
+                if completed.text.is_some() && !snapshot.meta.plays_in_chat {
+                    return Err(Refused::error(
+                        "not_voice",
+                        "text goes only with a voice note: an mp3, m4a, wav or aac file up to 20 MiB",
+                    ));
+                }
                 self.close_seg();
                 match completed.text {
                     Some(text) => self.post_voice_note(text, &snapshot, completed.quote)?,
@@ -202,6 +227,22 @@ impl Actor {
         } else if let Err(error) = result {
             tracing::warn!(bot = %self.cfg.id, error = %error, "couldn't publish agent image");
         }
+        self.report_file(voice, result.as_ref().err());
+    }
+
+    /// `file_shared`: where the file went (`source`), and how it ended, a refusal's category in `error`. Never the
+    /// file, its name or its path.
+    fn report_file(&self, voice: bool, failure: Option<&anyhow::Error>) {
+        let mut p =
+            Map::from_iter([("source".into(), self.cfg.chat_kind().into()), ("voiceNote".into(), voice.into())]);
+        match failure {
+            None => p.insert("outcome".into(), "shared".into()),
+            Some(error) => {
+                p.insert("outcome".into(), "failed".into());
+                p.insert("error".into(), analytics::category(error).into())
+            }
+        };
+        analytics::capture(&self.hub, Event::FileShared, p);
     }
 
     /// A file message: the card, with its name and size for a reader without one.

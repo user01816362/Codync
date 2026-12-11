@@ -30,7 +30,7 @@ import androidx.compose.ui.viewinterop.AndroidView
     AndroidView({ view }, modifier, onRelease = ArtifactView::destroy, update = { it.show(html); it.selection(selectionRequest, onQuote) })
 }
 
-@SuppressLint("SetJavaScriptEnabled", "ViewConstructor")
+@SuppressLint("SetJavaScriptEnabled", "ViewConstructor") // An artifact is an HTML page that runs its own scripts; only built in code, never inflated from XML.
 private class ArtifactView(context: Context, id: String, interactive: Boolean, open: (String) -> Unit, gone: () -> Unit) : WebView(context) {
     private var shown: String? = null
     private var selectionRequest = 0

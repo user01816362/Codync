@@ -122,6 +122,7 @@ import com.codync.android.design.*
                 }
             }
             CardSection("Computer") { row { GroupSettingsAction("Host storage", "internaldrive") { storage = true } } }
+            GroupLimits(draft.limits) { draft = draft.copy(limits = it) }
             AnimatedVisibility(state.error != null, enter = fadeIn(Motion.fade()), exit = fadeOut(Motion.fade())) {
                 Text(state.error.orEmpty(), style = Type.footnote, color = Palette.danger)
             }

@@ -39,10 +39,11 @@ pub(crate) use agent::{Started, authenticate_account, start_with};
 pub use codync_agent::acp::auth::{Method, MethodKind};
 use codync_agent::acp::auth::{methods, reported_login};
 pub use model_cache::{
-    Wanted as ModelListWanted, forget as forget_model_list, shared_models, signed_in as model_list_signed_in,
-    warm as warm_models,
+    Wanted as ModelListWanted, forget as forget_model_list, kept as kept_models, shared_models,
+    signed_in as model_list_signed_in, warm as warm_models,
 };
-pub use models::{InFlight, models};
+pub use models::{InFlight, custom_models, models};
+pub(crate) use proxied::through_keeper;
 
 /// What the last check found for one backend.
 #[derive(Clone, Debug, Default, Serialize)]
@@ -62,8 +63,9 @@ pub(crate) fn probe_dir() -> PathBuf {
 }
 
 /// Where `backend`'s saved keys are. A login profile's are in a slot of its own (`login_profiles::keys`).
+/// Saved under the agent's id, also for its registry build's (Antigravity's usage runs `antigravity-acp`).
 fn env_slot(backend: &str) -> String {
-    format!("agent-env:{backend}")
+    format!("agent-env:{}", backends::agent_id(backend))
 }
 
 /// The variables saved in `slot` that agents may read: all of them, except a cloud computer's proxied ones.
@@ -141,7 +143,26 @@ pub(crate) fn env_without(store: &Store, slot: &str, skip: &[&str]) -> Result<(V
 
 /// One saved value its agent reads as is (a folder, such as `CODEX_HOME`); never a proxied key.
 pub fn saved_value(store: &Store, backend: &str, name: &str) -> Result<Option<String>> {
-    Ok(visible(store, &env_slot(backend))?.remove(name))
+    slot_value(store, &env_slot(backend), name)
+}
+
+/// One value saved in vault slot `slot`, read as is; never a proxied key.
+pub(crate) fn slot_value(store: &Store, slot: &str, name: &str) -> Result<Option<String>> {
+    Ok(visible(store, slot)?.remove(name))
+}
+
+/// The value [`launch_env`] gives variable `name` (a folder, such as `CODEX_HOME`) for `backend` on
+/// `login_profile`: the profile's own, else the one saved for the agent; none where neither sets it (the process
+/// then has the host's). Read without starting anything, nor a proxied key.
+pub fn launch_value(store: &Store, backend: &str, login_profile: Option<&str>, name: &str) -> Result<Option<String>> {
+    if let Some(value) = crate::agent::login_profiles::value(store, backend, login_profile, name)? {
+        return Ok(Some(value));
+    }
+    let on_profile = crate::agent::login_profiles::vars(store, backend, login_profile).is_some();
+    if on_profile && crate::agent::login_profiles::login_keys(backend).contains(&name) {
+        return Ok(None);
+    }
+    saved_value(store, backend, name)
 }
 
 /// The environment `backend`'s process starts with on `login_profile` (none: the computer's own login): the saved
@@ -218,7 +239,7 @@ async fn probe(store: &Store, backend: &str) -> Result<Status> {
     if backends::agent_checks_off() {
         return Ok(Status::default());
     }
-    let Started { acp, mut inbox, init, cmd } = start(store, backend).await?;
+    let Started { acp, mut inbox, init, cmd, .. } = start(store, backend).await?;
     let methods = methods(backend, &init, &cmd.program);
     // Held until the check below is done.
     let (vars, _grants) = launch_env(store, backend, None)?;
@@ -307,5 +328,36 @@ mod tests {
         // No report and no CLI check: it can't tell, and still opens no session.
         assert_eq!(login_without_session(&reports, &mut rx, "x", &[]).await, ControlFlow::Break(None));
         assert_eq!(login_without_session(&json!({}), &mut rx, "x", &[]).await, ControlFlow::Continue(()));
+    }
+
+    #[test]
+    fn a_registry_build_reads_the_settings_saved_for_its_agent() {
+        assert_eq!(env_slot("antigravity-acp"), env_slot("antigravity"));
+    }
+
+    #[tokio::test]
+    async fn an_antigravity_launch_clears_stale_api_key_state_inside_profile_slot() {
+        let store = Store::open(std::path::Path::new(":memory:")).expect("store");
+        let id = uuid::Uuid::new_v4().to_string();
+        crate::agent::login_profiles::tests::insert(&store, &[(&id, "antigravity")]);
+        let slot = crate::service::data_dir().join("login-profiles").join("antigravity").join(&id);
+        let auth_state = slot.join("antigravity-acp/cache/acp-auth-state.json");
+        std::fs::create_dir_all(auth_state.parent().expect("parent")).expect("mkdir");
+        std::fs::write(&auth_state, r#"{"methodId":"gemini-api-key"}"#).expect("write stale auth state");
+
+        let (env, _grants) = launch_env(&store, "antigravity", Some(&id)).expect("launch_env");
+        assert!(
+            env.iter().any(|(k, v)| k == "GEMINI_HOME" && v == &slot.to_string_lossy()),
+            "profile GEMINI_HOME should be present in launch_env"
+        );
+        let par = codync_agent::registry::Cmd { program: "/agents/agy_acp_server.par".into(), args: String::new() };
+        let launch = |cmd| backends::prepare_launch("antigravity", backends::Server::Registry, cmd, &env);
+        launch(par.clone()).await.expect("prepared");
+        assert!(!auth_state.exists(), "stale gemini-api-key auth state in profile slot must be cleared");
+
+        std::fs::write(&auth_state, r#"{"methodId":"oauth-personal"}"#).expect("write oauth auth state");
+        launch(par).await.expect("prepared");
+        assert!(auth_state.exists(), "oauth-personal auth state in profile slot must be preserved");
+        let _ = std::fs::remove_dir_all(&slot);
     }
 }

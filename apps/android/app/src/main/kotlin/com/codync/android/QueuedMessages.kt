@@ -50,11 +50,12 @@ internal val AppState.supportsQueueActions: Boolean
     get() = hello?.text("version")?.let { !AppVersion.isBelow(it, STEER_HOST) } == true
 
 /**
- * The user's messages waiting behind the bot's work, as iOS `QueuedMessages`: each one line, sent now into the running
- * turn ([steer]) or taken back ([remove]): the chat's own unless said (a thread's go by its task).
+ * The user's messages waiting behind the bot's work, as iOS `QueuedMessages`: each one line, brought back to the box to
+ * edit ([edit], on a host that does), sent now into the running turn ([steer]) or taken back ([remove]): the chat's own
+ * unless said (a thread's go by its task).
  */
 @Composable internal fun QueuedMessages(entries: List<Entry>, state: AppState, store: AppStore, modifier: Modifier = Modifier,
-    steer: (Entry) -> Unit = { store.steer(it) }, remove: (Entry) -> Unit = { store.unqueue(it) }) {
+    steer: (Entry) -> Unit = { store.steer(it) }, remove: (Entry) -> Unit = { store.unqueue(it) }, edit: ((Entry) -> Unit)? = null) {
     val scope = rememberCoroutineScope()
     var paused by remember { mutableStateOf(false) }
     var reason by remember { mutableStateOf("Queued messages") }
@@ -81,6 +82,7 @@ internal val AppState.supportsQueueActions: Boolean
     if (entries.isNotEmpty() && entries != shown) shown = entries
     var editing by remember { mutableStateOf<Entry?>(null) }
     val actions = state.supportsQueueActions
+    val edits = edit.takeIf { state.supportsRecall }
     val scroll = rememberScrollState()
     val newest = entries.lastOrNull()
     // It stays where it is, the oldest (next to go) in view; a message sent from here shows that it arrived.
@@ -102,15 +104,17 @@ internal val AppState.supportsQueueActions: Boolean
             failure?.let { Text(it, style = Type.caption, color = Palette.danger) }
             for (entry in shown) key(entry.id) {
                 QueuedRow(entry, actions, earlier = { control("earlier", entry.id) }, later = { control("later", entry.id) },
-                    steering = "steer:" + entry.id in state.busy, steer = { steer(entry) }, remove = { remove(entry) },
-                    edit = { if (state.bots.firstOrNull { it.id == entry.botId }?.kind != "group") editing = entry })
+                    steering = queuedKey(entry) in state.busy || entry.isSteering, steer = { steer(entry) }, remove = { remove(entry) },
+                    edit = { if (state.bots.firstOrNull { it.id == entry.botId }?.kind != "group") editing = entry },
+                    restore = edits?.let { { it(entry) } })
             }
         }
     }
     CodyncSheet(editing, { editing = null }) { QueuedMessageEditor(it, store) }
 }
 
-@Composable private fun QueuedRow(entry: Entry, actions: Boolean, steering: Boolean, earlier: () -> Unit, later: () -> Unit, steer: () -> Unit, remove: () -> Unit, edit: () -> Unit) {
+@Composable private fun QueuedRow(entry: Entry, actions: Boolean, steering: Boolean, steer: () -> Unit, remove: () -> Unit,
+    earlier: () -> Unit, later: () -> Unit, edit: () -> Unit, restore: (() -> Unit)?) {
     Row(Modifier.fillMaxWidth().padding(start = 14.dp, end = 4.dp), verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(2.dp)) {
         val files = entry.attachments
@@ -124,6 +128,7 @@ internal val AppState.supportsQueueActions: Boolean
             IconButton("Move earlier", "arrow.up", enabled = !steering, action = earlier)
             IconButton("Move later", "arrow.down", enabled = !steering, action = later)
             IconButton("Edit queued message", "pencil", enabled = !steering, action = edit)
+            if (restore != null) IconButton("Bring back to composer", "arrow.uturn.backward", enabled = !steering, action = restore)
             IconButton("Send now", "arrow.turn.down.right", enabled = !steering, action = steer)
             IconButton("Remove", "trash", enabled = !steering, action = remove)
         }

@@ -89,7 +89,6 @@ public struct MarketConnector: Codable, Hashable, Sendable, Identifiable {
     public var description: String?
     public var version: String?
     public var website: String?
-    public var installed: Bool
     public var options: [InstallOption]
     public var id: String { name }
 
@@ -99,6 +98,8 @@ public struct MarketConnector: Codable, Hashable, Sendable, Identifiable {
         public var kind: String
         public var label: String
         public var inputs: [Input]
+        /// The runtime it needs that this computer hasn't got (`docker`, `npx`…): it can't be added this way.
+        public var missing: String?
     }
 
     public struct Input: Codable, Hashable, Sendable, Identifiable {
@@ -164,10 +165,14 @@ public struct InstalledSkill: Codable, Hashable, Sendable, Identifiable {
 public struct MarketSkill: Codable, Hashable, Sendable, Identifiable {
     /// Folder name in anthropics/skills.
     public var source: String
+    /// The id the host installs it under (absent from hosts before 2.56.2).
+    public var installedId: String?
     public var name: String
     public var description: String
-    public var installed: Bool
     public var id: String { source }
+
+    /// The id it has once installed: the host's, or its lowercased folder from a host before 2.56.2.
+    public var installedSkillId: String { installedId ?? source.lowercased() }
 }
 
 private struct Items<T: Decodable>: Decodable { var items: [T] }
@@ -253,6 +258,13 @@ public extension HostClient {
     /// What `backend` already has in the user's home: skills, connectors, rules and plugins, not Codync's.
     func agentGear(backend: String) async throws -> AgentGear {
         try await call("agentGear", ["backend": backend])
+    }
+
+    /// The MCP servers `backend` reaches under `loginProfile` (nil: the default login). The host reads them from the
+    /// agent (seconds the first time), then answers from its cache; `refresh` waits for a fresh read.
+    func agentMcp(backend: String, loginProfile: String?, refresh: Bool) async throws -> AgentMcp {
+        struct Body: Encodable { var backend: String; var loginProfile: String?; var refresh: Bool }
+        return try await call("agentMcp", Body(backend: backend, loginProfile: loginProfile, refresh: refresh), timeout: 150)
     }
 
     func skills() async throws -> [InstalledSkill] {

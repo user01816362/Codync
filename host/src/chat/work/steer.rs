@@ -2,8 +2,8 @@
 //! brief, stop it, drop it, try it again.
 
 use super::dispatch::{Capacity, Standing, Wait};
-use super::tasks::{self, Status, Task, find};
-use super::{dispatch, ended, sources};
+use super::tasks::{self, Kind, Status, Task, find};
+use super::{dispatch, ended, sources, task_over};
 use crate::agent::bot::Cmd;
 use crate::hub::Hub;
 use crate::store::{BotConfig, now_ms};
@@ -81,8 +81,7 @@ fn release(hub: &Hub, task: &mut Task, front: i64) -> Option<String> {
     let thread = task.thread.clone();
     if let Some(thread) = &thread {
         super::thread::carry(&hub.store, task, thread);
-        super::ask::forget(hub, thread);
-        super::ask_chat::forget(hub, thread);
+        task_over(hub, thread);
     }
     task.set_aside(front);
     thread
@@ -255,10 +254,12 @@ pub(super) fn still_waits(hub: &Hub, bot: &str, id: &str) -> Option<String> {
         Standing::Wait(Wait::Usage) => {
             return Some(format!(
                 "It would start now, but the agent is near its usage limit: {}",
-                dispatch::usage_guard_note()
+                dispatch::usage_guard_note(&cfg)
             ));
         }
         Standing::Wait(Wait::After) => FOLLOWS,
+        // Dispatch never stands a task on a limit's reset: only its thread's turn waits for one (`tasks::shown`).
+        Standing::Wait(Wait::LimitReset { .. }) => LIMIT_RESET,
         // A thread that gave way, or was told to stop, still ends its turn.
         Standing::Wait(Wait::Next | Wait::Behind { .. })
             if dispatch::capacity(hub, &cfg, &tasks, None).running > tasks::working(&tasks) =>
@@ -272,6 +273,8 @@ pub(super) fn still_waits(hub: &Hub, bot: &str, id: &str) -> Option<String> {
     Some(note.into())
 }
 
+const LIMIT_RESET: &str = "Every agent its thread runs on is out of usage: it goes out again by itself when the first \
+                           limit resets.";
 const AFTER_TURN: &str = "It is first in line and starts as soon as this turn of yours ends: work never starts during \
                           your own turn.";
 const FOLLOWS: &str = "It still follows the unfinished work named in its after, since no seat is free beside it and \
@@ -305,23 +308,42 @@ pub fn replace(hub: &Arc<Hub>, bot: &str, id: &str, brief: &str) -> Result<()> {
     Ok(())
 }
 
-/// Stops one of `bot`'s tasks, or every one that is working or waiting (`None`). What a thread already changed stays.
+/// Who stops a task ([`stop_by`]).
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Stopper {
+    User,
+    /// The bot's `steer_task`: a plan thread it stops is still news to the user.
+    Bot,
+}
+
+/// The user stops one of `bot`'s tasks, or every one that is working or waiting (`None`) ([`stop_by`]).
 pub fn stop(hub: &Arc<Hub>, bot: &str, id: Option<&str>) -> Result<()> {
+    stop_by(hub, bot, id, Stopper::User)
+}
+
+/// Stops one of `bot`'s tasks, or every one that is working or waiting (`None`). What a thread already changed stays.
+/// A plan's open start card ends with it: nothing starts from a stopped plan.
+pub fn stop_by(hub: &Arc<Hub>, bot: &str, id: Option<&str>, by: Stopper) -> Result<()> {
     let stopped = tasks::change(hub, bot, |tasks| {
+        // An open plan named by its id stops too: between its turns it reads done, but it is still open.
+        let named = |i: &Task| id.is_some_and(|id| i.id == id);
+        let stoppable = |i: &Task| !i.status.ended() || (named(i) && super::plan::is_open(i));
         if let Some(id) = id
-            && find(tasks, id)?.status.ended()
+            && !stoppable(find(tasks, id)?)
         {
             bail!("that work has already ended");
         }
         let now = now_ms();
-        let live = tasks.iter_mut().filter(|i| !i.status.ended() && id.is_none_or(|id| i.id == id));
+        let live = tasks.iter_mut().filter(|i| stoppable(i) && (id.is_none() || named(i)));
         Ok(live
             .map(|task| {
                 let thread = task.thread.clone().filter(|_| task.status == Status::Working);
+                // Its turn ended already, and `work_finished` said so then.
+                let was_open = super::plan::is_open(task);
                 task.status = Status::Stopped;
                 task.ended_at = Some(now);
                 // The user stopped a thread of their own: they know, so it isn't news.
-                if task.source.is_user() {
+                if task.source.is_user() && by == Stopper::User {
                     task.read_at = Some(now);
                 }
                 // Under the box's lock, so it comes before any message the user writes to its thread from here,
@@ -329,13 +351,30 @@ pub fn stop(hub: &Arc<Hub>, bot: &str, id: Option<&str>) -> Result<()> {
                 if let Some(thread) = thread {
                     let _ = hub.send_cmd(&thread, Cmd::Stop);
                 }
-                task.clone()
+                (task.clone(), was_open)
             })
             .collect::<Vec<_>>())
     })?;
-    for task in stopped {
-        // A routine's run is cancelled; the bot that asked hears its request was stopped.
-        ended(hub, bot, &task);
+    for (task, was_open) in stopped {
+        if task.kind == Kind::Plan
+            && let Some(card) = &task.start_card
+        {
+            super::plan::start::stopped(hub, bot, &task.id, card);
+        }
+        // A turn its thread waited to send again once a limit resets stays unsent.
+        if let Some(thread) = &task.thread
+            && let Err(error) = crate::agent::fallback::resend::let_go(hub, thread)
+        {
+            tracing::warn!(thread, error = format!("{error:#}"), "couldn't let go of a waiting resend");
+        }
+        if was_open {
+            if let Some(thread) = &task.thread {
+                task_over(hub, thread);
+            }
+        } else {
+            // A routine's run is cancelled; the bot that asked hears its request was stopped.
+            ended(hub, bot, &task);
+        }
     }
     settle(hub, bot, None);
     Ok(())
@@ -355,10 +394,16 @@ pub fn drop_task(hub: &Arc<Hub>, bot: &str, id: &str) -> Result<()> {
     })?;
     if dropped.status == Status::Waiting {
         sources::deliver(hub, bot, &dropped);
+        // The group it came from last heard that it started, and no report will tell it more.
+        if let Some(group) = dropped.chat.group() {
+            let line = crate::chat::group::work::Line::Stopped;
+            crate::chat::group::work::ended(hub, bot, group, &dropped.id, &dropped.title, line, None);
+        }
     }
     // A worktree it had from before it gave way goes with it, if nothing was done there; so does a thread's own folder.
-    super::worktree::leave(std::slice::from_ref(&dropped));
+    super::worktree::leave(Some(hub), std::slice::from_ref(&dropped));
     super::plain::forget_folders(std::slice::from_ref(&dropped));
+    super::plan::forget(std::slice::from_ref(&dropped));
     settle(hub, bot, None);
     Ok(())
 }
@@ -389,6 +434,10 @@ pub fn retry(hub: &Arc<Hub>, bot: &str, id: &str) -> Result<()> {
         task.restarted = false;
         Ok(())
     })?;
+    // The group it came from heard how it ended: now that it starts again.
+    if let Some(group) = task.chat.group() {
+        crate::chat::group::work::started(hub, bot, group, &task.id, &task.title);
+    }
     settle(hub, bot, None);
     Ok(())
 }
@@ -406,7 +455,7 @@ mod tests {
         .expect("a task")
     }
 
-    /// A bot on Claude Code at 91% of its five-hour window, with `box_` in its box.
+    /// A bot on Claude Code at 91% of its five-hour window that slows down there, with `box_` in its box.
     fn near_the_limit(max_threads: u8, box_: &[Task]) -> (Arc<Hub>, BotConfig) {
         let hub = crate::chat::calls::context::tests::hub();
         let resets = now_ms() / 1000 + 3600;
@@ -415,6 +464,7 @@ mod tests {
         let cfg = BotConfig {
             backend: "claude".into(),
             max_threads: Some(max_threads),
+            slow_near_limit: true,
             ..crate::chat::calls::context::tests::bot("b1", "Mika", "/tmp")
         };
         hub.store.save_bot(&cfg).expect("saved");

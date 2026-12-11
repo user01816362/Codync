@@ -15,7 +15,7 @@ use crate::hub::Hub;
 use crate::network::Target;
 use crate::network::sessions::{Mail, Session};
 use crate::store::{BotConfig, EntryKind, Lane};
-use anyhow::{Result, anyhow};
+use anyhow::{Result, anyhow, bail};
 use codync_agent::acp::truncate;
 use codync_network::AgentKind;
 use codync_network::{Address, Letter, Message, Node, Sent};
@@ -317,7 +317,15 @@ pub(super) async fn message(
     check_request(hub, turn, message)?;
     let node = hub.network.slot(Some(&to.network))?.node;
     let from = hub.network.handle_of(&source.id).ok_or_else(|| anyhow!("this bot isn't on the network"))?;
-    let (hops, collaboration) = super::reserve(hub, &source.id, turn)?;
+    // Chains on this computer have no hop limit, but between computers the network keeps one: refused here, before
+    // a request is opened that sending would fail.
+    if super::limit::hops(hub, turn) >= codync_network::guard::MAX_HOPS {
+        bail!(
+            "this chain already had {} handoffs, the most one can have between computers: tell your user where things stand and end your turn",
+            codync_network::guard::MAX_HOPS
+        );
+    }
+    let (hops, collaboration) = super::reserve(hub, source, turn, None)?;
     // ponytail: the slot covers sending only; the other computer bounds the work it takes on.
     let mut letter = Letter::new(from, to.address.clone(), message).hops(hops);
     if let Some(id) = collaboration {
@@ -416,7 +424,8 @@ pub(super) fn to_local_session(
 ) -> Result<Value> {
     check_request(hub, turn, message)?;
     // Checked like any request (turn, hop limit); the slot goes back at once, since a session may never answer.
-    let (hops, collaboration) = super::reserve(hub, &source.id, turn)?;
+    // The usage brake applies to local sessions too; the reservation goes back at once because a session may never answer.
+    let (hops, collaboration) = super::reserve(hub, source, turn, None)?;
     hub.team.release_message(&source.id);
     let id = uuid::Uuid::new_v4().to_string();
     // ponytail: kept in memory like a request to another computer; a host restart forgets it, and

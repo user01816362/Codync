@@ -15,6 +15,7 @@ internal class MessageMenu(
     val trace: (() -> Unit)?,
     val selectText: (() -> Unit)? = null,
     val edit: (() -> Unit)? = null,
+    val rewind: (() -> Unit)? = null,
 ) {
     /** `copy` first, then the rest; `leave` runs before an item that opens another view. */
     fun items(copy: List<MenuItem>, leave: () -> Unit = {}): List<MenuItem> = copy + listOfNotNull(
@@ -22,16 +23,16 @@ internal class MessageMenu(
         edit?.let { MenuItem("Edit", icon = "pencil") { leave(); it() } },
         reply?.let { MenuItem("Reply", icon = "arrowshape.turn.up.left") { leave(); it() } },
         trace?.let { MenuItem("Show what it did", icon = "list.bullet") { leave(); it() } },
-    )
+        rewind?.let { rewind -> rewindItem { leave(); rewind() } })
 
     /** A message's text: copy, select a passage when supported, then its other actions. */
     fun textItems(copy: MenuItem, more: List<MenuItem> = emptyList()): List<MenuItem> = items(listOf(copy) + more)
 
     companion object {
         fun of(entry: Entry, store: AppStore, reply: (() -> Unit)?, trace: (() -> Unit)?,
-            selectText: (() -> Unit)? = null, edit: (() -> Unit)? = null) = MessageMenu(
+            selectText: (() -> Unit)? = null, edit: (() -> Unit)? = null, rewind: (() -> Unit)? = null) = MessageMenu(
             reactionPick(entry, store), reply, trace,
-            selectText.takeIf { offersSelectText(entry, replyable = reply != null) }, edit,
+            selectText.takeIf { offersSelectText(entry, replyable = reply != null) }, edit, rewind,
         )
 
         /** A message of a thread's own transcript: its copy items alone, no reactions, reply or steps. */

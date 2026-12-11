@@ -10,6 +10,17 @@ extension BotStore {
         if let s = try? await s { installedSkills = s }
     }
 
+    /// Whether the catalog connector `registryName` is installed: rows read Added from what's installed now, not
+    /// the `installed` flag on a catalog page loaded earlier, so a removal shows at once.
+    func hasConnector(registryName: String) -> Bool {
+        installedConnectors.contains { $0.registryName == registryName }
+    }
+
+    /// Whether the catalog skill is installed (rows read Added from what's installed now, like connectors).
+    func hasSkill(_ skill: MarketSkill) -> Bool {
+        installedSkills.contains { $0.id == skill.installedSkillId }
+    }
+
     public func marketConnectors(search: String, cursor: String? = nil) async throws -> (items: [MarketConnector], next: String?) {
         try await ready().marketConnectors(search: search, cursor: cursor)
     }
@@ -84,6 +95,14 @@ extension BotStore {
     /// What `backend` already has in the user's home.
     public func agentBrings(_ backend: String) async throws -> AgentGear {
         try await ready().agentGear(backend: backend)
+    }
+
+    /// The MCP servers `backend` reaches under `loginProfile` ("" is the default login), kept for the next ask.
+    func agentMcp(_ backend: String, loginProfile: String, refresh: Bool = false) async throws -> AgentMcp {
+        let profile = loginProfile.isEmpty ? nil : loginProfile
+        let answer = try await ready().agentMcp(backend: backend, loginProfile: profile, refresh: refresh)
+        keepAgentMcp(answer, for: AgentLogin(backend: backend, loginProfile: profile))
+        return answer
     }
 
     /// The agent list a reply carries replaces the one on screen. The reply is awaited before this is called:

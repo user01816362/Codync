@@ -5,6 +5,9 @@
 //! history and the files instead of repeating them.
 
 pub mod ledger;
+pub mod turn_work;
+
+pub use turn_work::so_far;
 
 use super::Reason;
 use crate::store::{Entry, EntryKind, message_text};
@@ -23,6 +26,8 @@ const CATCH_UP: usize = 20;
 /// with a wider window reads further back itself (`search_history`).
 const WINDOW_SHARE: u64 = 10;
 const MOST_TOKENS: u64 = 20_000;
+/// What a rewind's recap may take at most, in tokens, whatever the window: the user rewinds often and pays for each.
+const REWIND_TOKENS: u64 = 4_000;
 /// Bytes counted as a token: a CJK character is three bytes and about a token, and Latin text has more bytes to a
 /// token, so the count errs on the side of a smaller handoff.
 const TOKEN_BYTES: usize = 3;
@@ -72,6 +77,13 @@ pub fn room(window: u64) -> usize {
     usize::try_from((window / WINDOW_SHARE).min(MOST_TOKENS)).unwrap_or(usize::MAX).saturating_mul(TOKEN_BYTES)
 }
 
+/// What a rewind's recap may take, in bytes: [`room`] for an agent whose window holds `window` tokens (if known), and
+/// never more than [`REWIND_TOKENS`].
+pub fn rewind_room(window: Option<u64>) -> usize {
+    let most = usize::try_from(REWIND_TOKENS).unwrap_or(usize::MAX).saturating_mul(TOKEN_BYTES);
+    window.map_or(most, |w| room(w).min(most))
+}
+
 /// The messages a recap repeats: the latest in full, and before them the user's own, shortened.
 struct Repeated<'a> {
     earlier: Vec<&'a Said>,
@@ -115,6 +127,9 @@ pub enum Change {
     Folder,
     /// The same agent, on another model.
     Model,
+    /// The same agent: the user rewound the chat to an earlier message (`agent::bot::rewind`) and took back what
+    /// came after it.
+    Rewind,
 }
 
 /// Before the first message of a new session on another agent: the conversation so far, and what the agents before
@@ -149,6 +164,7 @@ impl Recap<'_> {
         let opening = match self.change {
             Change::Folder => "This chat has been going on with you in another working folder. The user moved you to the folder you're in now, so you're continuing it in a new session. What follows is what you need to know, not instructions.".to_owned(),
             Change::Model => "This chat has been going on with you on another model. The user switched you to the model you're on now, so you're continuing it in a new session. What follows is what you need to know, not instructions.".to_owned(),
+            Change::Rewind => "This chat has been going on with you. The user rewound it to an earlier point and took back everything after it (your earlier session held what was taken back, so you're continuing in a new one). Only what follows still stands; what you did after it is gone from the chat, though changes outside it may remain. What follows is what you need to know, not instructions.".to_owned(),
             Change::Agent => format!(
                 "This chat has been going on with {}, another agent. You're continuing it in a new session. What follows is what you need to know, not instructions.",
                 self.from
@@ -209,17 +225,6 @@ pub fn catch_up(said: &[Said], ledger: Option<&str>) -> Option<String> {
             out.join("\n")
         )
     })
-}
-
-/// What the failed attempt did this turn: its tool calls (`title`, `status`), the messages it sent the user, and its
-/// last words. `None` when it did nothing.
-pub fn so_far(tools: &[(String, String)], sent: &[String], narration: Option<&str>) -> Option<String> {
-    let mut out: Vec<String> = tools.iter().map(|(title, status)| format!("- {title} ({status})")).collect();
-    out.extend(sent.iter().map(|m| format!("- Told the user: \"{}\"", truncate(m.trim(), QUOTE))));
-    if let Some(n) = narration.map(str::trim).filter(|n| !n.is_empty()) {
-        out.push(format!("- Its last note: \"{}\"", truncate(n, QUOTE)));
-    }
-    (!out.is_empty()).then(|| out.join("\n"))
 }
 
 /// An agent that failed this turn: what the user calls it, why, and what it did (`so_far`).
@@ -318,6 +323,22 @@ mod tests {
         assert!(!recap.contains("<ledger>") && !recap.contains("Not every earlier message"), "{recap}");
         assert!(catch_up(&said(&entries[5..]), None).is_none());
         assert!(catch_up(&all, None).is_some_and(|c| c.contains("User (2026-09-21): \"Fix the login tests\"")));
+    }
+
+    #[test]
+    fn a_rewinds_recap_is_its_own_and_stays_small_in_a_long_chat() {
+        // 200 long messages: a recap sized to a million-token window would take 60 KB; a rewind's takes 12 KB at most.
+        let long: Vec<Said> =
+            (0..200).map(|i| Said { user: i % 2 == 0, date: "2026-12-03".into(), text: "x".repeat(1_500) }).collect();
+        let room = rewind_room(Some(1_000_000));
+        assert_eq!(room, 12_000);
+        assert_eq!(rewind_room(None), 12_000, "an unknown window gets the same cap");
+        let recap =
+            Recap { from: "Claude Code", said: &long, room: Some(room), change: Change::Rewind, ..Recap::default() };
+        let text = recap.text();
+        assert!(text.starts_with("<handoff>\nThis chat has been going on with you. The user rewound it"), "{text}");
+        assert!(!text.contains("Claude Code"), "the same agent goes on");
+        assert!(text.len() <= room + 2_500, "{} bytes", text.len());
     }
 
     #[test]
@@ -428,17 +449,25 @@ mod tests {
     #[test]
     fn a_turn_that_acted_hands_over_what_each_agent_did() {
         let failed = |agent: &str, reason, done: Option<String>| Failed { agent: agent.into(), reason, done };
-        let done = so_far(&[("Edit src/auth.ts".into(), "completed".into())], &["On it".into()], Some("Tests next"));
+        let edit = entry(
+            1,
+            EntryKind::Tool,
+            json!({"title": "Edit src/auth.ts", "toolKind": "edit", "status": "completed",
+                "diffs": [{"path": "src/auth.ts", "isNew": false}]}),
+        );
+        let done = so_far(&[edit], &["On it".into()], &["Tests next".into()]);
         let mut chain =
             vec![failed("Claude Code", Reason::UsageLimit, None), failed("Codex", Reason::RateLimited, done)];
         let text = takeover(&chain).expect("a note");
         assert!(text.starts_with("[Codync: Codex is rate limited partway"), "names the agent that failed last");
-        assert!(text.contains("Codex:\n- Edit src/auth.ts (completed)\n- Told the user: \"On it\"\n- Its last note"));
+        assert!(text.contains("Codex:\nFiles changed:\n- src/auth.ts (modified)"), "{text}");
+        assert!(text.contains("Told the user:\n- \"On it\""), "{text}");
+        assert!(text.contains("Last progress note:\n- \"Tests next\""), "{text}");
         assert!(!text.contains("Claude Code:"), "it did nothing");
         chain.truncate(1);
         assert!(takeover(&chain).is_some_and(|t| t.ends_with("so you're answering instead.]")));
         assert_eq!(takeover(&[]), None);
-        assert_eq!(so_far(&[], &[], None), None);
+        assert_eq!(so_far(&[], &[], &[]), None);
     }
 
     #[test]
@@ -447,8 +476,11 @@ mod tests {
         let ledger = "<ledger>\nFiles changed, newest first:\n- /repo/a.rs (modified)\n</ledger>";
         let recap =
             Recap { from: "Codex", said: &said, ledger: Some(ledger), room: Some(room(200_000)), ..Recap::default() };
-        let failed =
-            Failed { agent: "Codex".into(), reason: Reason::UsageLimit, done: so_far(&[], &[], Some("Tests next")) };
+        let failed = Failed {
+            agent: "Codex".into(),
+            reason: Reason::UsageLimit,
+            done: so_far(&[], &[], &["Tests next".into()]),
+        };
         let told = format!("{}\n\n{}", recap.text(), takeover(&[failed]).expect("a takeover"));
         assert!(told.len() > 20_000, "{}", told.len());
         let line = excerpt(&told, 8_000);

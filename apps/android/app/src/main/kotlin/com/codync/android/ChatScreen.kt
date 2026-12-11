@@ -98,6 +98,7 @@ import kotlinx.coroutines.delay
     val startCall = rememberStartVoice(bot.id, state, store) { micDenied = true }
     // "Talk to Codync" asked for a call here: taken even during a call, so it can't start one after it.
     LaunchedEffect(state.callRequest) { if (store.takeCallRequest(bot.id) && state.voice == null) startCall() }
+    ReadsInstalledSkills(state, store)
     // The view of all bots' work asked for this bot's details (a heading), or for one of its threads there (a row).
     LaunchedEffect(state.detailsRequest) { store.takeDetailsRequest(bot.id)?.let { if (bot.kind != "group") details = it } }
     val top = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
@@ -140,6 +141,10 @@ import kotlinx.coroutines.delay
     var selecting by remember(bot.id) { mutableStateOf<Entry?>(null) }
     val editingNow by rememberUpdatedState(editingId)
     DisposableEffect(bot.id) { onDispose { editingNow?.let { store.editDraft("edit:$it", "") } } }
+    var rewinding by remember(bot.id) { mutableStateOf<RewindTarget?>(null) }
+    val rewind = { entry: Entry -> rewinding = RewindTarget(entry, bot.id, taskId = null, draftKey = bot.id) }.takeIf {
+        bot.kind != "group" && state.rewinds && state.mismatch == null
+    }
     // The chat ignores Full conversation over it: it stays put underneath.
     val chatState = state.copy(trace = false)
     // Find in the conversation: null while its bar is closed; each step bumps `findStep` to bring the match into view.
@@ -151,7 +156,7 @@ import kotlinx.coroutines.delay
     // itself lands.
     val asked = state.cardRequest?.takeIf { it.first == bot.id }?.second
     val askedCard = asked?.let { task -> pendingCard(state.entries.filter { it.botId == bot.id }, task) }
-    LaunchedEffect(askedCard?.id) { if (askedCard != null && store.takeCardRequest(bot.id)) { details = null; reveal(askedCard.id) } }
+    LaunchedEffect(askedCard?.id) { if (askedCard != null && store.takeCardRequest(bot.id, found = true)) { details = null; reveal(askedCard.id) } }
     LaunchedEffect(asked, historyKey(bot.id) in state.busy) { if (asked != null && askedCard == null) store.pageToCard(bot.id, asked) }
     val matches = find?.let { ConversationFind.matches(findable(chatState.chatItems(bot)), it.query) }.orEmpty()
     // A card or quote brought into view since find's last step is what the chat shows, without find's match.
@@ -204,23 +209,22 @@ import kotlinx.coroutines.delay
             val mismatch = state.mismatch
             if (mismatch != null) UpdateNeededCard(state, mismatch, store::requestHostUpdate, Modifier.padding(start = 16.dp, end = 16.dp, bottom = 8.dp))
             // An artifact's viewer has its own box for the same draft; two would overwrite each other.
-            else if (viewing == null) key(editingId) {
-                MessageComposer(bot, chatState, store, onCall = if (state.voice == null && state.actualConnection is LinkState.Ready) startCall else null,
-                    onInterrupt = if (state.voice?.botId == bot.id && state.voice.state.phase == VoicePhase.Speaking) store::interruptVoice else null,
-                    replyTo = replyTo, cancelReply = { replyId = null; replyPart = null; selectedPassage = null },
-                    draftKey = editing?.let { "edit:${it.id}" } ?: bot.id, editing = editing, cancelEditing = cancelEditing,
-                    queued = queuedMessages(state.chatEntries(bot), bot.isWorking))
-            }
+            else if (viewing == null) MessageComposer(bot, chatState, store, onCall = if (state.voice == null && state.actualConnection is LinkState.Ready) startCall else null,
+                onInterrupt = if (state.voice?.botId == bot.id && state.voice.state.phase == VoicePhase.Speaking) store::interruptVoice else null,
+                replyTo = replyTo, cancelReply = { replyId = null; replyPart = null },
+                queued = queuedMessages(state.chatEntries(bot), bot.isWorking),
+                restoreReply = { replyId = it.id; replyPart = it.text.takeIf { _ -> it.part } })
         }
     }) {
         Transcript(bot, chatState, store, connect, PaddingValues(start = 16.dp, end = 16.dp, top = top + 60.dp,
-            bottom = with(density) { composerHeight.toDp() } + 8.dp), indicatorTop = top + 50.dp, openRoutine = openRoutine, reply = reply, edit = edit,
-            selectText = { selecting = it }, addFallback = { details = DetailsRequest.fallbacks(it.id) },
-            openArtifact = { viewing = it }, openCall = { callLine = it }, found = shown?.id, revealed = revealed?.first, findStep = findStep,
-            openQuote = { id ->
-                Analytics.capture(AnalyticsEvent.QuoteOpened(state.entries.any { it.botId == bot.id && it.id == id }))
-                reveal(id)
-            }) { peer = it }
+            bottom = with(density) { composerHeight.toDp() } + 8.dp), indicatorTop = top + 50.dp, openRoutine = openRoutine, reply = { reply(it, null) }, selectText = { selecting = it },
+            rewind = rewind, addFallback = { details = DetailsRequest.fallbacks(it.id) }, openArtifact = { viewing = it }, openCall = { callLine = it },
+            openThread = { details = DetailsRequest(thread = it) },
+            found = shown?.id, revealed = revealed?.first, findStep = findStep, openQuote = { quoteId ->
+                Analytics.capture(AnalyticsEvent.QuoteOpened(state.entries.any { it.botId == bot.id && it.id == quoteId }))
+                reveal(quoteId)
+            },
+            openMemberThread = { member, task -> details = DetailsRequest(botId = member, thread = task) }) { peer = it }
     }
     CodyncDialog("Microphone access is off", micDenied, { micDenied = false },
         message = "Allow the microphone in Android settings to talk to your bot.") {
@@ -241,12 +245,10 @@ import kotlinx.coroutines.delay
     CodyncSheet(sidechat, { sidechat = false }) { SidechatView(bot, state, store) }
     CodyncSheet(peer, { peer = null }) { BotConversationView(bot, it, state, store) }
     CodyncSheet(selecting, { selecting = null }) { entry -> SelectTextSheet(entry.text) { selecting = null; reply(entry, it) } }
+    RewindDialog(rewinding, store) { rewinding = null }
     CodyncSheet(callLine, { callLine = null }) { CallConversationView(bot.id, it, state, store) }
-    CodyncSheet(selecting, { selecting = null }) { entry ->
-        SelectTextSheet(entry.text) { text -> selecting = null; reply(entry, text) }
-    }
     CodyncSheet(app, { app = null; setupEntry = null }) { ComposioConnectSheet(it, state, store, setupEntry) { store.refreshPlugins() } }
-    CodyncSheet(connector, { connector = null; setupEntry = null }) { InstallConnectorSheet(it, state, store, setupEntry) }
+    CodyncSheet(connector, { connector = null; setupEntry = null }) { ConnectorDetailSheet(it, state, store, ConnectorFrom.Chat, setupEntry) }
 }
 
 /** The glass back button, the title (tapping it opens the bot's details) and the connection under it. */
@@ -335,9 +337,21 @@ private fun AppState.chatItems(bot: Bot) =
 
 /** The messages: all this phone has, earlier ones from the computer near the top, following the newest. */
 @Composable private fun Transcript(bot: Bot, state: AppState, store: AppStore, connect: ConnectionRequestActions, padding: PaddingValues,
-    indicatorTop: Dp, openRoutine: (String) -> Unit, reply: (Entry, String?) -> Unit, edit: (Entry) -> Unit, selectText: (Entry) -> Unit,
-    addFallback: (Bot) -> Unit, openArtifact: (OpenArtifact) -> Unit, openCall: (String) -> Unit, found: String?, revealed: String?,
-    findStep: Int, openQuote: (String) -> Unit, openPeer: (String) -> Unit) {
+    indicatorTop: Dp, openRoutine: (String) -> Unit, reply: (Entry) -> Unit, selectText: (Entry) -> Unit, rewind: ((Entry) -> Unit)?,
+    addFallback: (Bot) -> Unit, openArtifact: (OpenArtifact) -> Unit,
+    openCall: (String) -> Unit, openThread: (String) -> Unit, found: String?, revealed: String?, findStep: Int, openQuote: (String) -> Unit,
+    openMemberThread: (String, String) -> Unit, openPeer: (String) -> Unit) {
+    // A member's line about a task it started in the group: that member's thread, as a plan notice opens its own; the
+    // member's chat once the task left its work.
+    fun openGroupTask(state: AppState, link: GroupTask) {
+        val member = state.bots.firstOrNull { it.id == link.bot }?.let(state::withOlder)
+        val target = link.target(member?.work) ?: return
+        Analytics.capture(AnalyticsEvent.GroupTaskOpened(target == GroupTaskTarget.Thread))
+        when (target) {
+            GroupTaskTarget.Thread -> openMemberThread(link.bot, link.task)
+            GroupTaskTarget.Chat -> store.openBot(link.bot)
+        }
+    }
     val entries = state.chatEntries(bot)
     // A call's message that failed to send stays here, to be sent again.
     val pending = state.pending.filter { it.botId == bot.id && (it.call == null || it.status == SendStatus.Failed) }
@@ -355,14 +369,13 @@ private fun AppState.chatItems(bot: Bot) =
     var settled by remember { mutableStateOf(false) }
     val paging = remember { EarlierPaging() }
     // Pull to refresh reconnects, like Reconnect in the roster's computer menu, until the link is back.
-    val linked = state.messageReveal?.takeIf { it.first == bot.id }
-    val target = found ?: revealed ?: linked?.second
-    val reveal = items.rowOf(target)?.let { row ->
-        ConversationReveal(items[row].id, row + if (more) 1 else 0, linked?.takeIf { found == null && revealed == null }?.third?.hashCode() ?: findStep)
-    }
-    ConversationList(list, first = items.firstOrNull()?.id, last = items.lastOrNull()?.id, rev = entries.lastOrNull()?.rev, working = working,
+    // Find's shown match, else the card or quoted message brought into view: its row, after the earlier-messages row when
+    // there is one. `revealed` is an entry id, and a user row is keyed by its nonce.
+    val reveal = items.rowOf(found ?: revealed)?.let { ConversationReveal(items[it].id, it + if (more) 1 else 0, findStep) }
+    val rows = remember(items) { items.arriving() }
+    ConversationList(list, rows, rev = entries.lastOrNull()?.rev, working = working,
         padding = padding, refresh = store::refreshConnection, indicatorTop = indicatorTop,
-        reveal = reveal, onOpened = { settled = true }) {
+        reveal = reveal, onOpened = { settled = true }) { arrivals ->
         if (more) item("earlier") {
             Box(Modifier.fillMaxWidth().padding(vertical = 14.dp).clearAndSetSemantics { contentDescription = "Loading earlier messages" },
                 contentAlignment = Alignment.Center) { Spinner(14.dp) }
@@ -380,12 +393,16 @@ private fun AppState.chatItems(bot: Bot) =
         if (items.isEmpty()) item("intro") { IntroCard(bot, state) }
         items(items, key = { it.id }) { item ->
             // The message holding find's shown match is highlighted.
-            Box(Modifier.background(if (item.id == found || item.id == revealed || (item is ChatItem.Message && item.entry.id == revealed)) Palette.attention.copy(alpha = 0.18f) else Color.Transparent)) {
+            val highlighted = item.id == found || item.id == revealed || (item is ChatItem.Message && item.entry.id == revealed)
+            RowIn(arrivals, item.id, item.mine) { Box(Modifier.background(if (highlighted) Palette.attention.copy(alpha = 0.18f) else Color.Transparent)) {
             when (item) {
                 is ChatItem.Separator -> TimeSeparator(item.at)
                 is ChatItem.Message -> {
                     val routine = item.entry.data.text("routineId").takeIf { item.entry.kind == "notice" }
-                    if (routine != null) RoutineNotice(item.entry, retrying = "retry:" + item.entry.id in state.busy,
+                    // `Planning · …` and `Working from plan · …` open the plan thread, in the bot's details.
+                    val plan = item.entry.planLink.takeIf { item.entry.kind == "notice" && bot.kind != "group" }
+                    if (plan != null) PlanNotice(item.entry.text, "list.bullet.clipboard") { openThread(plan.id) }
+                    else if (routine != null) RoutineNotice(item.entry, retrying = "retry:" + item.entry.id in state.busy,
                         retry = { store.retryRoutineRun(item.entry) }) { openRoutine(routine) }
                     else if (item.entry.kind == "notice" && item.entry.call != null) Box(Modifier.padding(top = 6.dp)) {
                         CallLineRow(item.entry) { openCall(item.entry.id) }
@@ -399,13 +416,12 @@ private fun AppState.chatItems(bot: Bot) =
                         connect = connect, addFallback = addFallback, openArtifact = openArtifact, openQuote = { id ->
                             Analytics.capture(AnalyticsEvent.QuoteOpened(items.any { (it as? ChatItem.Message)?.entry?.id == id }))
                             openQuote(id)
-                        }, versions = item.versions, versionIndex = item.versionIndex,
-                        pickVersion = item.versions?.let { versions -> { version: Entry -> picks[versions.first().id] = VersionPick(version.id, versions.size) } })
+                        }, openGroupTask = { link -> openGroupTask(state, link) })
                 }
                 is ChatItem.Pending -> PendingBubble(item.send, item.groupStart, state, store)
                 is ChatItem.Exchanges -> BotMessageRow(item.group, state, store) { openPeer(item.group.peerId) }
             }
-            }
+            } }
         }
         if (working) item("working") { WorkingIndicator(bot, workingSteps(state.entries.filter { it.botId == bot.id }), details) }
     }

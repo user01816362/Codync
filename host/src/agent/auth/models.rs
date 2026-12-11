@@ -2,7 +2,6 @@
 
 use super::{Started, probe_dir, start_with};
 use crate::LockExt;
-use crate::store::Store;
 use anyhow::{Context, Result, bail};
 use codync_agent::acp::Incoming;
 use serde_json::{Value, json};
@@ -14,7 +13,7 @@ use tokio::sync::OnceCell;
 type InFlightKey = (String, Option<String>);
 
 /// Model lists being fetched, by agent and login profile: a settings screen asks for one from several places at once
-/// (the model picker, Approvals), and each would otherwise start the agent. An ask after one came fetches afresh.
+/// (the model picker, Permissions), and each would otherwise start the agent. An ask after one came fetches afresh.
 #[derive(Default)]
 pub struct InFlight(Mutex<HashMap<InFlightKey, Slot>>);
 
@@ -22,7 +21,7 @@ pub struct InFlight(Mutex<HashMap<InFlightKey, Slot>>);
 type Slot = Arc<OnceCell<Result<Value, String>>>;
 
 impl InFlight {
-    pub(super) async fn get(
+    pub(crate) async fn get(
         &self,
         backend: &str,
         login_profile: Option<&str>,
@@ -43,10 +42,11 @@ impl InFlight {
 
 /// Discover the agent's advertised models in an isolated, prompt-free session.
 /// This uses the same credentials as actual bot sessions and never reads project files.
-pub async fn models(store: &Store, backend: &str, login_profile: Option<&str>) -> Result<Value> {
+pub async fn models(hub: &crate::hub::Hub, backend: &str, login_profile: Option<&str>) -> Result<Value> {
     let login_profile = login_profile.filter(|s| !s.is_empty());
-    let running = crate::agent::login_profiles::hold(store, backend, login_profile)?;
-    let Started { acp, mut inbox, .. } = start_with(store, backend, login_profile, &[]).await?;
+    let running = crate::agent::login_profiles::hold(&hub.store, backend, login_profile)?;
+    let Started { acp, mut inbox, report, .. } = start_with(&hub.store, backend, login_profile, &[]).await?;
+    crate::analytics::agent_server_started(hub, backend, report);
     let result = tokio::time::timeout(Duration::from_mins(1), async {
         let request = acp.request("session/new", json!({"cwd": probe_dir(), "mcpServers": []}));
         tokio::pin!(request);
@@ -67,13 +67,54 @@ pub async fn models(store: &Store, backend: &str, login_profile: Option<&str>) -
     .await;
     acp.kill().await;
     drop(running);
-    result.context("the agent's model list timed out")?
+    let mut catalog = result.context("the agent's model list timed out")??;
+    offer_own_modes(&mut catalog);
+    Ok(catalog)
+}
+
+/// An agent that lists no modes is offered Codync's two instead, in the same place: Ask (what it asks about waits
+/// for the user) and Approve automatically (`codync_agent::modes::{ASK, APPROVE}`).
+fn offer_own_modes(catalog: &mut Value) {
+    if catalog["modes"].as_array().is_none_or(Vec::is_empty) {
+        catalog["modes"] = own_modes();
+    }
+}
+
+/// The model list of a bot's own command (`custom`), which only its sessions can tell: no models, and Codync's two
+/// modes, so its Permissions still choose between asking and approving.
+pub fn custom_models() -> Value {
+    json!({"models": [], "modes": own_modes()})
+}
+
+fn own_modes() -> Value {
+    json!([
+        {"id": codync_agent::modes::ASK, "name": "Ask me",
+         "description": "You'll get an approval card and a notification whenever the agent asks."},
+        {"id": codync_agent::modes::APPROVE, "name": "Approve automatically",
+         "description": "Tool requests are approved automatically. Your agent's own settings (like Claude Code's permission rules) still apply."},
+    ])
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::hub::Hub;
+
+    #[test]
+    fn an_agent_without_modes_is_offered_codyncs_own() {
+        let ids = |modes: Value| {
+            let mut catalog = json!({"models": [], "modes": modes});
+            offer_own_modes(&mut catalog);
+            catalog["modes"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|m| m["id"].as_str().unwrap().to_owned())
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(ids(json!([])), ["ask", "approveAll"]);
+        assert_eq!(ids(json!([{"id": "plan", "name": "Plan"}])), ["plan"], "its own modes stay its only ones");
+    }
 
     #[tokio::test]
     async fn asks_at_once_start_the_agent_once_and_later_ones_again() {
@@ -132,7 +173,7 @@ mod tests {
 
         let dir = std::env::temp_dir().join(format!("codync-models-hold-unit-{}", uuid::Uuid::new_v4()));
         std::fs::create_dir_all(&dir).expect("temp dir");
-        let store = Store::open(std::path::Path::new(":memory:")).expect("memory store");
+        let store = crate::store::Store::open(std::path::Path::new(":memory:")).expect("memory store");
         let own = login_profiles::add(&store, "not-installed-test-agent", Kind::ApiKey).await.expect("own profile");
         let own_id = own["id"].as_str().expect("own id").to_owned();
         let other = login_profiles::add(&store, "claude", Kind::ApiKey).await.expect("other profile");
@@ -141,7 +182,7 @@ mod tests {
         let hub = Hub::new(store, "models-hold-unit".into(), identity, "test".into(), 0);
 
         // Missing profile fails cleanly with the same message as `start_with`.
-        let missing_err = models(&hub.store, "not-installed-test-agent", Some("missing-profile"))
+        let missing_err = models(&hub, "not-installed-test-agent", Some("missing-profile"))
             .await
             .expect_err("missing profile should fail");
         assert!(missing_err.to_string().contains("removed from this computer"), "{missing_err:#}");
@@ -152,7 +193,7 @@ mod tests {
         assert!(cross.is_none(), "another agent's profile runs on default login without holding");
 
         // `models()` acquires `Running` in `hold`, then drops it when `start_with` fails so removal succeeds.
-        let start_err = models(&hub.store, "not-installed-test-agent", Some(&own_id))
+        let start_err = models(&hub, "not-installed-test-agent", Some(&own_id))
             .await
             .expect_err("unknown backend should fail in start_with");
         assert!(start_err.to_string().contains("isn't set up"), "{start_err:#}");

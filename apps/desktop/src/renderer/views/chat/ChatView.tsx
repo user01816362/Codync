@@ -10,7 +10,7 @@ import { Text } from '../../components/Text'
 import { prefs, usePref } from '../../lib/prefs'
 import { connectedThrough } from '../../lib/relay-copy'
 import { useTr } from '../../lib/use-language'
-import { useScreenViewed } from '../../store/analytics'
+import { analytics, useScreenViewed } from '../../store/analytics'
 import { useStore } from '../../store/context'
 import { UpdateNeededCard } from '../UpdateNeededCard'
 import { buildChat, type ChatItem } from './chat-items'
@@ -33,11 +33,12 @@ import type { VersionPick } from './message-versions'
 import { QueuedMessages } from './QueuedMessages'
 import { WorkCapsule } from './WorkCapsule'
 import { fill } from '@shared/fill'
-import { outsideQueue } from './queued-messages'
+import { outsideQueue, waitingMessages } from './queued-messages'
 import { ChatSidePanel, useSidePanelWidth } from './ChatSidePanel'
 import { CONVERSATION_MIN } from './side-panel-width'
 import { WindowBarSlots } from '../WindowBar'
-import { DetailsPanel, showPanelView, type DetailsTab } from './DetailsPanel'
+import { DetailsPanel, OpenPanelThread, panelThreads, showPanelView, type DetailsTab } from './DetailsPanel'
+import { threadTab } from '@shared/panel-layout'
 import { PanelBarButtons } from './PanelBarButtons'
 import { TraceView } from './TraceView'
 import { workingSteps } from './trace-turns'
@@ -48,6 +49,9 @@ import { BotEditorView } from '../bots/BotEditorView'
 import { FormSheet } from '../marketplace/pieces'
 import { CallView } from '../call/CallView'
 import { ArtifactView } from '../library/ArtifactView'
+import { useDoubleEsc } from './double-esc'
+import { canRewind } from '@shared/rewind'
+import { RewindDialog, type RewindTarget } from './RewindDialog'
 import './chat.css'
 import './composer.css'
 import './chat-controls.css'
@@ -66,6 +70,7 @@ export const ChatView = memo(function ChatView({ botId }: { botId: string }) {
   const [preview, setPreview] = useState<PreviewFile | null>(null)
   const [replyTo, setReplyTo] = useState<ReplyQuote | null>(null)
   const [editing, setEditing] = useState<Entry | null>(null)
+  const [rewinding, setRewinding] = useState<RewindTarget | null>(null)
   const cancelEdit = useCallback(() => {
     setEditing((current) => {
       if (current) store.composerDrafts.set(`edit:${current.id}`, '')
@@ -84,6 +89,9 @@ export const ChatView = memo(function ChatView({ botId }: { botId: string }) {
     store.composerDrafts.set(`edit:${entry.id}`, entry.data.text ?? '')
     setEditing(entry)
   }, [store])
+  const rewinds = !!bot && !isGroup(bot) && !store.mismatch && canRewind(store.hostVersion?.version)
+  const onRewind = useMemo(() => rewinds ? (entry: Entry) => setRewinding({ entry, draftKey: botId }) : undefined, [rewinds, botId])
+  useDoubleEsc(!!bot && isWorkingIn(bot, botId) && !store.isOffline, () => store.stop(botId, 'doubleEsc'))
   const [botChat, setBotChat] = useState<string | null>(null)
   /** The voice call whose conversation is open (its line's entry id). */
   const [callLine, setCallLine] = useState<string | null>(null)
@@ -157,6 +165,12 @@ export const ChatView = memo(function ChatView({ botId }: { botId: string }) {
     showPanelView(tab)
     setShowSettings(true)
   }, [])
+  // A thread of this bot's (a `Planning · …` notice's) opens as a tab of the panel, beside the conversation.
+  const openPanelThread = useCallback((taskId: string) => {
+    const found = panelThreads(store.bots.get(botId)).some((t) => t.id === taskId)
+    if (found) showDetails(threadTab(taskId))
+    return found
+  }, [store, botId, showDetails])
 
   const presentRoutine = useCallback((id: string | null) => {
     setPreview(null)
@@ -202,7 +216,7 @@ export const ChatView = memo(function ChatView({ botId }: { botId: string }) {
       {/* Covered by the maximized panel, it leaves the keyboard's reach too. */}
       <div className="conversation" inert={covered}>
         <div className="top-chrome">
-          <TopFade />
+          <div className="scroll-edge top top-fade" />
           {/* The window's bar holds the bot, what runs it, and the panel's toggle with the open panel's own buttons
               before it; nothing while another page covers the conversation. */}
           {bar.end ? createPortal(<PanelBarButtons open={panelOpen && !!bot && !isGroup(bot)} filled={panelFilled} setFilled={covers ? undefined : setPanelFilled} share={shareBot} toggle={toggleDetails} />, bar.end) : null}
@@ -222,9 +236,13 @@ export const ChatView = memo(function ChatView({ botId }: { botId: string }) {
           </>, bar.title) : null}
         </div>
         {/* An update card takes the composer's place, so there's nothing to reply with. */}
-        <Transcript botId={botId} reveal={reveal} openTrace={openTrace} onReply={store.mismatch ? undefined : startReply} onEdit={store.mismatch ? undefined : startEdit} openRoutine={presentRoutine} openAgent={presentAgent} openBotChat={setBotChat} openArtifact={openArtifact} openCall={setCallLine} />
+        <OpenPanelThread.Provider value={openPanelThread}>
+          <Transcript botId={botId} reveal={reveal} openTrace={openTrace} onReply={store.mismatch ? undefined : startReply}
+            onEdit={store.mismatch ? undefined : startEdit} onRewind={onRewind} openRoutine={presentRoutine} openAgent={presentAgent}
+            openBotChat={setBotChat} openArtifact={openArtifact} openCall={setCallLine} />
+        </OpenPanelThread.Provider>
         <div className="composer-dock" ref={dock}>
-          <div className="composer-fade" />
+          <div className="scroll-edge bottom composer-fade" />
           {store.mismatch ? (
             <div className="composer-update-needed">
               <UpdateNeededCard />
@@ -237,13 +255,14 @@ export const ChatView = memo(function ChatView({ botId }: { botId: string }) {
               </button>}
               <WorkCapsule botId={botId} open={openWork} />
               <SidechatIndicator botId={botId} open={() => { setShowSettings(false); setPreview(null); setShowSidechat(true) }} />
-              <QueuedMessages botId={botId} />
+              <QueuedMessages botId={botId} restoreReply={setReplyTo} />
               <Composer
                 botId={botId}
                 reply={replyTo}
                 editing={editing}
                 cancelReply={cancelReply}
                 cancelEdit={cancelEdit}
+                recallLast={() => store.recallLast(waitingMessages(hidingCalls(store.allEntries(botId)), !!bot && isWorking(bot)).at(-1), { draftKey: botId, restoreReply: setReplyTo })}
                 onCall={!calling && bot ? () => setCalling(true) : null}
                 onInterrupt={callSpeaking ? () => interruptCall.current?.() : null}
               />
@@ -266,6 +285,7 @@ export const ChatView = memo(function ChatView({ botId }: { botId: string }) {
       >
         {preview ? <FilePreview key={previewKey(preview)} preview={preview} close={() => setPreview(null)} /> : showSidechat ? <SidechatView botId={botId} close={() => setShowSidechat(false)} /> : details}
       </ChatSidePanel>
+      <RewindDialog target={rewinding} onClose={() => setRewinding(null)} />
       <Sheet open={botChat !== null} onClose={() => setBotChat(null)} width={620} height={560}>
         {botChat ? <BotConversationView botId={botId} peerId={botChat} /> : null}
       </Sheet>
@@ -289,11 +309,6 @@ export const ChatView = memo(function ChatView({ botId }: { botId: string }) {
     </WorkspacePreviewContext.Provider>
   )
 })
-
-/** The top edge of the chat: messages fade out gradually as they scroll under the title pill. */
-function TopFade() {
-  return <div className="top-fade" />
-}
 
 function ConnectionSubtitle() {
   const store = useStore()
@@ -320,7 +335,7 @@ function ConnectionSubtitle() {
   const spoken = tr(description)
   return (
     <HStack as="span" gap={6} className="title-pill-subtitle" title={`${store.hostName} · ${spoken}`} aria-label={`${store.hostName}, ${spoken}`}>
-      <IconSlot width={12}>{connecting ? <Spinner size={8} /> : <Icon name={symbol} size={8} weight="medium" />}</IconSlot>
+      <IconSlot width={12}>{connecting ? <Spinner size={12} /> : <Icon name={symbol} size={8} weight="medium" />}</IconSlot>
       <Text size="caption" weight="medium" truncate>{store.isAsleep ? spoken : store.connectionLabel}</Text>
     </HStack>
   )
@@ -347,7 +362,7 @@ export function SideChat({ botId, openArtifact }: { botId: string; openArtifact:
       <div className="conversation" ref={root}>
         <Transcript botId={botId} reveal={null} openTrace={() => setTrace(true)} onReply={store.mismatch ? undefined : setReplyTo} openRoutine={nothing} openAgent={nothing} openBotChat={setPeer} openArtifact={openArtifact} openCall={setLine} />
         <div className="composer-dock" ref={dock}>
-          <div className="composer-fade" />
+          <div className="scroll-edge bottom composer-fade" />
           {store.mismatch ? null : <Composer botId={botId} reply={replyTo} cancelReply={() => setReplyTo(null)} />}
         </div>
       </div>
@@ -362,7 +377,7 @@ export function SideChat({ botId, openArtifact }: { botId: string; openArtifact:
 type Reveal = { taskId: string }
 
 /** The chat's messages: every loaded one (`ChatLog`), without what voice calls carried and what waits for the bot. */
-const Transcript = memo(function Transcript({ botId, reveal, openTrace, onReply, onEdit, openRoutine, openAgent, openBotChat, openArtifact, openCall }: { botId: string; reveal: Reveal | null; openTrace: () => void; onReply?: (quote: ReplyQuote) => void; onEdit?: (entry: Entry) => void; openRoutine: (id: string | null) => void; openAgent: (botId: string) => void; openBotChat: (peerId: string) => void; openArtifact: (artifactId: string) => void; openCall: (lineId: string) => void }) {
+const Transcript = memo(function Transcript({ botId, reveal, openTrace, onReply, onEdit, onRewind, openRoutine, openAgent, openBotChat, openArtifact, openCall }: { botId: string; reveal: Reveal | null; openTrace: () => void; onReply?: (quote: ReplyQuote) => void; onEdit?: (entry: Entry) => void; onRewind?: (entry: Entry) => void; openRoutine: (id: string | null) => void; openAgent: (botId: string) => void; openBotChat: (peerId: string) => void; openArtifact: (artifactId: string) => void; openCall: (lineId: string) => void }) {
   const store = useStore()
   const bot = store.bots.get(botId) ?? null
   const live = !!bot && isWorkingIn(bot, botId) && !store.isOffline
@@ -385,6 +400,7 @@ const Transcript = memo(function Transcript({ botId, reveal, openTrace, onReply,
     let current = true
     void (async () => {
       const entryId = (await store.cardOf(botId, reveal.taskId))?.id
+      analytics.track({ event: 'needs_you_opened', target: entryId ? 'card' : 'no_card' })
       if (current && entryId) setRevealed({ entryId })
     })()
     return () => {
@@ -399,13 +415,13 @@ const Transcript = memo(function Transcript({ botId, reveal, openTrace, onReply,
       loadOlder={() => store.loadOlder(botId)}
       revealed={store.messageReveal?.botId === botId ? { entryId: store.messageReveal.id } : revealed}
       intro={bot ? isGroup(bot) ? <GroupIntroCard group={bot} /> : <IntroCard bot={bot} /> : null}
-      row={(item) => <Row item={item} chat={bot} openTrace={openTrace} onReply={onReply} onEdit={onEdit} onPickVersion={pickVersion} openRoutine={openRoutine} openAgent={openAgent} openBotChat={openBotChat} openArtifact={openArtifact} openCall={openCall} />}
+      row={(item) => <Row item={item} chat={bot} openTrace={openTrace} onReply={onReply} onEdit={onEdit} onRewind={onRewind} onPickVersion={pickVersion} openRoutine={openRoutine} openAgent={openAgent} openBotChat={openBotChat} openArtifact={openArtifact} openCall={openCall} />}
       working={bot ? <WorkingTransition bot={bot} visible={live} steps={steps} /> : null}
     />
   )
 })
 
-function Row({ item, chat, openTrace, onReply, onEdit, onPickVersion, openRoutine, openAgent, openBotChat, openArtifact, openCall }: { item: ChatItem; chat: Bot | null; openTrace: () => void; onReply?: (quote: ReplyQuote) => void; onEdit?: (entry: Entry) => void; onPickVersion?: (versions: Entry[], version: Entry) => void; openRoutine: (id: string | null) => void; openAgent: (botId: string) => void; openBotChat: (peerId: string) => void; openArtifact: (artifactId: string) => void; openCall: (lineId: string) => void }) {
+function Row({ item, chat, openTrace, onReply, onEdit, onRewind, onPickVersion, openRoutine, openAgent, openBotChat, openArtifact, openCall }: { item: ChatItem; chat: Bot | null; openTrace: () => void; onReply?: (quote: ReplyQuote) => void; onEdit?: (entry: Entry) => void; onRewind?: (entry: Entry) => void; onPickVersion?: (versions: Entry[], version: Entry) => void; openRoutine: (id: string | null) => void; openAgent: (botId: string) => void; openBotChat: (peerId: string) => void; openArtifact: (artifactId: string) => void; openCall: (lineId: string) => void }) {
   if (item.kind === 'separator') {
     return <TimeSeparator date={item.date} />
   }
@@ -415,7 +431,7 @@ function Row({ item, chat, openTrace, onReply, onEdit, onPickVersion, openRoutin
   if (e.kind === 'notice' && e.data.routineId) return <RoutineNotice entry={e} open={() => openRoutine(e.data.routineId!)} />
   if (e.kind === 'notice' && e.data.call) return <div className="chat-row notice"><CallLineRow entry={e} open={() => openCall(e.id)} /></div>
 
-  return <ChatRow entry={e} groupStart={item.groupStart} chat={chat} openTrace={openTrace} onReply={onReply} onEdit={onEdit}
+  return <ChatRow entry={e} groupStart={item.groupStart} chat={chat} openTrace={openTrace} onReply={onReply} onEdit={onEdit} onRewind={onRewind}
     versions={item.versions} versionIndex={item.versionIndex}
     onPickVersion={onPickVersion && item.versions ? (version) => onPickVersion(item.versions!, version) : undefined}
     openAgent={openAgent} openArtifact={openArtifact} />
