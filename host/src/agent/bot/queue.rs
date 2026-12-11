@@ -1,7 +1,10 @@
 //! Commands from clients and the queue of turns waiting for the bot.
 
 use super::decisions::Picked;
-use super::{Actor, CANCEL_GRACE, Cmd, Done, HostTurn, Inflight, NoticeStyle, Queued, RESUME_PROMPT, RoutineCompletion, StartedBy};
+use super::{
+    Actor, CANCEL_GRACE, Cmd, Done, HostTurn, Inflight, NoticeStyle, Queued, RESUME_PROMPT, RoutineCompletion,
+    StartedBy,
+};
 use crate::agent::fallback::carry::Change;
 use crate::agent::own_memory;
 use crate::chat::memory;
@@ -438,7 +441,9 @@ impl Actor {
                     match self.hub.routines.begin(&self.hub, &self.cfg.id, &id) {
                         Ok(Some(prepared)) => {
                             self.routine_deadline = Some(Instant::now() + prepared.timeout);
-                            if let Err(error) = self.start_turn(prepared.lane, &[], &prepared.prompt, false, done_tx).await {
+                            if let Err(error) =
+                                self.start_turn(prepared.lane, &[], &prepared.prompt, false, done_tx).await
+                            {
                                 self.start_error(error, done_tx).await;
                             }
                         }
@@ -769,7 +774,8 @@ impl Actor {
         text: Option<String>,
     ) {
         if let Some(id) = self.active_routine.take() {
-            let timed_out = self.routine_timed_out || self.routine_deadline.is_some_and(|deadline| Instant::now() >= deadline);
+            let timed_out =
+                self.routine_timed_out || self.routine_deadline.is_some_and(|deadline| Instant::now() >= deadline);
             self.routine_completion = Some(RoutineCompletion { id, status, detail, text, timed_out });
             self.routine_deadline = None;
             self.retry_routine_completion();
@@ -795,7 +801,11 @@ impl Actor {
                 true
             }
             Err(error) => {
-                tracing::error!(error = format!("{error:#}"), run = completion.id, "couldn't save routine result; will retry");
+                tracing::error!(
+                    error = format!("{error:#}"),
+                    run = completion.id,
+                    "couldn't save routine result; will retry"
+                );
                 false
             }
         }

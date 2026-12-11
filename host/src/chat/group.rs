@@ -271,7 +271,8 @@ async fn run(hub: &Arc<Hub>, group_id: &str, lane: &Lane, turn: &Turn, asked: &m
             if !crate::chat::meetings::reserve(hub, group_id, &member.id)? {
                 break 'rounds;
             }
-            if let Answer::Spoke(text) = ask_member(hub, &group, lane, turn.epoch, member, Asked::room(), asked).await? {
+            if let Answer::Spoke(text) = ask_member(hub, &group, lane, turn.epoch, member, Asked::room(), asked).await?
+            {
                 spoke += 1;
                 replies += 1;
                 last_reply = Some(Reply::of(member, text));

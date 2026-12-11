@@ -367,21 +367,29 @@ mod tests {
 
     #[test]
     fn fenced_code_preserves_nested_fences_and_indentation() {
-        let lines = render("    ````md
+        let lines = render(
+            "    ````md
     ```js
     x
     ```
     ````
-after", 30, 0);
+after",
+            30,
+            0,
+        );
         let content = text(&lines);
         assert_eq!(content[0].trim(), "```js");
         assert_eq!(content[1].trim(), "x");
         assert_eq!(content[2].trim(), "```");
         assert_eq!(content[3], "after");
-        let tilde = text(&render("~~~python
+        let tilde = text(&render(
+            "~~~python
 x
 ```
-~~~", 30, 0));
+~~~",
+            30,
+            0,
+        ));
         assert_eq!(tilde.len(), 2);
         assert_eq!(tilde[1].trim(), "```");
     }
@@ -390,9 +398,13 @@ x
     fn long_code_wraps_without_losing_source_or_indentation() {
         assert_eq!(code_lines("  let x = 123456;", 5).concat(), "  let x = 123456;");
         assert_eq!(code_lines("你好a", 2), ["你", "好", "a"]);
-        let lines = text(&render("```
+        let lines = text(&render(
+            "```
 abcdefgh
-```", 6, 0));
+```",
+            6,
+            0,
+        ));
         assert_eq!(lines, [" abcd ", " efgh "]);
     }
 
@@ -405,10 +417,13 @@ abcdefgh
 
     #[test]
     fn only_web_and_mail_links_are_underlined() {
-        let s = inline("[web](HTTPS://codync.dev) [mail](mailto:a@b.c) [report](/Users/me/report.md)", Style::default());
-        let underlined: Vec<&str> = s.iter()
+        let s =
+            inline("[web](HTTPS://codync.dev) [mail](mailto:a@b.c) [report](/Users/me/report.md)", Style::default());
+        let underlined: Vec<&str> = s
+            .iter()
             .filter(|s| s.style.add_modifier.contains(Modifier::UNDERLINED))
-            .map(|s| s.content.as_ref()).collect();
+            .map(|s| s.content.as_ref())
+            .collect();
         assert_eq!(underlined, ["web", "mail"]);
         assert!(s.iter().any(|s| s.content == "report"));
     }

@@ -62,7 +62,12 @@ impl Requests {
 
     /// Takes one of `from`'s places for a message it sends from `turn`'s running turn, past the sender's configured
     /// waiting-request cap. Its hop count follows that same turn, and collaboration metadata stays with its replies.
-    pub(super) fn reserve_message_in(&self, from: &str, turn: &str, cap: Option<usize>) -> Result<(u8, Option<String>)> {
+    pub(super) fn reserve_message_in(
+        &self,
+        from: &str,
+        turn: &str,
+        cap: Option<usize>,
+    ) -> Result<(u8, Option<String>)> {
         let mut state = self.0.locked();
         let hops = state.next_hop(turn)?;
         let collaboration = state.collaborations.get(turn).cloned();
